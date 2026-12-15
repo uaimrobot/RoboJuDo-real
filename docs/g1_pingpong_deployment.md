@@ -67,9 +67,60 @@ Nothing changes in the player but `-c g1_pingpong_real`; nothing changes in perc
 **B1. Install** on the control PC (an external PC on the robot's Ethernet; the G1's own computer is too slow for the planner): RoboJuDo's
 environment + `numba`, `unitree_sdk2` + `unitree_cpp` (`docs/unitree_setup.md`), the pingpong folder (or `pingpong/`, `configs/`,
 `data/motions/npz/swings_mix.npz`, `data/planner_tables/`, `calibration/`; `PINGPONG_ROOT` if it lives elsewhere). Since 2026-11-03 the robot's pingpong files come from GitHub (public): `git clone https://github.com/uaimrobot/humanoid-pingpong-uaim ~/humanoid-pingpong-uaim`, `export PINGPONG_ROOT=~/humanoid-pingpong-uaim`, updates with `git pull` (the robot's own `calibration/table_frame.json` is tracked there: `git stash` before a pull if perception rewrote it). The policy
-itself is in RoboJuDo: `assets/motions/g1/pingpong_play/model_16500.pt` + its `params/` (stage4-fix6-7 @16500, the default for
-simulation and the robot; `--checkpoint` for another). Check:
-`python -c "from robojudo.environment import UnitreeCppEnv"`. Without torch there: `Actor('model_16500.pt').export_npz('actor.npz')` and
+itself is in RoboJuDo: `assets/motions/g1/pingpong_play_fix8/model_16000.pt` + its `params/` (stage4-fix8-7 @16000, the default for
+simulation and the robot since 2026-11-11; `--checkpoint` for another). **Version-1 robot candidate (2026-12-08):**
+`assets/motions/g1/pingpong_play_v1_s5_land/model_31000.pt` with its learned aim correction, `--aim-correction
+data/aim_calib/aim_mlp_s5L_31000.json` (SOURCE.md there; untested on the robot; needs a version-1 checkout re-exported after
+2026-12-08). A fine-tune of the 2026-12-07 candidate below with a reward on where the ball would land. In MuJoCo self-rally it puts
+75.8 % of returns inside the goal's 27.4 x 30.5 cm tile on OptiTrack settings (67.6 % on camera), against 69.4 / 60.6 % for the
+2026-12-07 candidate with its own correction, at the same rally length; on launcher balls it returns 1-2 points fewer standard and
+short balls, with no tilt stop (peak max 31.6 deg over 3 x 128 balls). The correction is fitted in simulation only and no correction
+has run on the robot: compare with and without `--aim-correction` (the run log's `meta.aim_correction` records it). **Late aim correction (2026-12-09, optional, on top of it):**
+`--aim-late data/aim_calib/aim_late_s5L_31000_250.json` decides the correction again at every re-plan up to 250 ms before the strike,
+with the better ball prediction and spin estimate then (today's correction is decided once, ~0.76 s before the strike). MuJoCo
+self-rally, fresh seeds: 5 x 5 tiles 83.6 / 75.1 % OptiTrack / camera vs 75.8 / 67.6 % without, rallies 6 / 13 % longer; RoboJuDo
+inproc 3 x 128 balls 94.3 vs 92.2 % returned, no tilt stop; the goal moves ~7 cm, mostly ~0.7 s before the strike. Needs
+`--aim-correction` and a version-1 checkout re-exported after 2026-12-09; simulation only, so compare with and without it on the
+robot (`meta.aim_late`). **Aim range (2026-12-09, optional):** `--aim-range whole` aims the returns over the whole far half
+(goals between the outer tile centres of a 5 x 5 grid, the row next to the net included) instead of the inner 3 x 3 tiles (the
+default, `inner`). Give it the whole-half corrections, `--aim-correction data/aim_calib/aim_mlp_s5L_31000_wh.json --aim-late
+data/aim_calib/aim_late_s5L_31000_wh_250.json`; the runtime refuses corrections fitted for the other range. MuJoCo self-rally aiming
+at all 25 tiles: 60 / 53 % of returns in the aimed tile OptiTrack / camera (36 / 34 % without correction); the row next to the net
+stays ~20 % (those balls land ~20 cm long). The cost: RoboJuDo inproc, 3 x 128 launcher balls, 85.2 % returned vs 94.3 % with the
+inner aim, mostly balls out (12.2 vs 4.9 %; 85.9 % and 13.3 % without corrections, so it is the aim near the lines, not the
+corrections); no tilt stop (peak max 31.6 deg). Needs a version-1 checkout re-exported after 2026-12-09 (`meta.aim_range`);
+simulation only. **Aim plan (2026-12-12, optional):** `--aim-plan 'ROW,COL[@SPEED]; ...'` picks the tile (5 x 5 grid, row 1-5 from
+the net, column 1-5 from the robot's right; `*` = the usual random aim) and / or the ball speed off the racket in m/s for each
+incoming ball in turn, e.g. `--aim-plan '3,3'`, `'2,2; 4,4'`, `'3,3@5.0; 3,3@6.0'`, `'*@5.5'`. The inner range allows rows and
+columns 2-4 only (outer tiles need `--aim-range whole` and its corrections; refused at start otherwise). A speed out of reach for
+that ball (within the trained flight times, clearing the net) is clamped to the nearest one (plan field `ft_clamped`). The usable
+range is ~4.0-7.3 m/s on the inner tiles (to ~8.6 on the deep ones): below is physics, above the policy's trained racket speeds;
+widening the planner's flight times did not help in MuJoCo. Shot records get `aim`,
+`meta.aim_plan` the text; `'*'` plays exactly as no plan. MuJoCo self-rally: a named tile is hit as often as a random one; a
+reachable speed is met to ~0.3-0.6 m/s; slower returns are more accurate (5 x 5 87.4 % at 4.5 m/s, 83.1 % random, 72.1 % at
+6.5). Inproc 128 balls: identical to no plan with `'*'`, 123 vs 124 returned with `'3,3@5.0; 2,2; 4,4@6.0'`. Usage and results:
+pingpong-version-1 `docs/deployment.md`, "Choosing the tile and the ball speed". Needs a version-1 checkout re-exported after
+2026-12-12 (older ones refuse it at start); simulation only. Its fallback is
+**the 2026-12-07 candidate:** the fine-tune of the stage-5 policy
+`assets/motions/g1/pingpong_play_v1_s5_crouch/model_29499.pt` (SOURCE.md there; untested on the robot). In simulation it gave the longest
+self-rallies yet (17.4 vs 13.7 returns per rally on OptiTrack settings, 10.6 vs 9.1 on camera) and was better on 6 of 7 launcher suites,
+with no tilt stop. It tilts the pelvis about 2 degrees more (peak max 32.3 deg over 3 x 128 balls) and touches the table before the hit
+a little more often in self-rally simulation (3.3 vs 1.7 % of robot returns): watch both on the robot. Before it came the stage-5
+"rally" policy it was trained from, `assets/motions/g1/pingpong_play_v1_s5/model_26500.pt` (the candidate from 2026-12-06); the
+pelvis-tilt policy `assets/motions/g1/pingpong_play_v1_tilt/model_24499.pt` is the one before that. Version-1's pingpong files turn on **re-plane** by default (2026-12-06, 0.10 m). When a late re-plan finds no valid
+crossing at the committed strike plane, the planner may move the plane and the station forward or back by up to 0.10 m. In self-rally
+simulation this cut stale-plan balls from 4–6 % to 1–2 % of robot returns and gave +1.5 returns per rally (OptiTrack settings). It has no
+cost on launcher balls. It is untested on the robot: `--replane-max 0` turns it off, and the run log's `meta.replane_max` records the value
+used. Version-0 has no re-plane. They also turn on the **inside-step preference** by default (2026-12-06, 0.3 m): a plan that needs a sideways
+step of more than 0.3 m toward the body (a forehand stepping left) is used only when no other stroke at any forward or back step needs less.
+Those forehands returned only 30–56 % in simulation. Their replacement is usually a backhand push or drive with a forward step, about 6 % of
+robot returns. In self-rally simulation this gave +2.4 returns per rally on OptiTrack settings (10.3 → 12.7) and +1.7 on camera, on top of re-plane.
+It is untested on the robot: `--inside-step-pref 0` turns it off, and the run log's `meta.inside_step_pref` records the value used. Both
+need version-1's pingpong files:
+the robot repo's branch `version-1` (written by pingpong-version-1's `scripts/deploy/export_robot_repo.sh`), cloned next to version-0's checkout
+(`git clone -b version-1 ... ~/humanoid-pingpong-v1`, copy `calibration/table_frame.json` over, `export PINGPONG_ROOT=~/humanoid-pingpong-v1`), and
+`--checkpoint` on every player command; fix8 also loads from that checkout. Check:
+`python -c "from robojudo.environment import UnitreeCppEnv"`. Without torch there: `Actor('model_16000.pt').export_npz('actor.npz')` and
 `--actor-path actor.npz`.
 
 **B2. Network.** The control PC on the G1's subnet (192.168.123.x): `NET_IF` in `robojudo/config/g1/g1_pingpong_cfg.py`. Perception may run
@@ -214,9 +265,10 @@ on 2026-11-04 fit about 0.56 at 3.3 m/s, and 0.65 lies between. In simulation (2
 4 %; ball 0.74 with planner 0.65: 86 % / 2 %; planner 0.56: 67 % / 0; planner 0.74: 91 % / 2 %. A policy follows only the racket speeds it was trained
 on: staged_fix8 covers 0.56-0.74.
 
-**Two policies (2026-11-04).** The default stays fix6 @16500 (`assets/motions/g1/pingpong_play`); fix8 @16000 is `--checkpoint
-assets/motions/g1/pingpong_play_fix8/model_16000.pt` (trained on the measured numbers, friction and racket speeds; needs
-`targets_mixfix_aim_mixspin_mixe.npz` from pingpong). In simulation they tie where the robot's friction is modelled (Isaac 86.9 / 86.3 %, net 5.6 / 3.2 %,
+**Two policies (2026-11-04; default switched 2026-11-11).** The default is fix8 @16000 (`assets/motions/g1/pingpong_play_fix8`: trained on
+the measured numbers, friction and racket speeds; needs `targets_mixfix_aim_mixspin_mixe.npz` from pingpong); fix6 @16500 is `--checkpoint
+assets/motions/g1/pingpong_play/model_16500.pt`. On the robot (2026-11-06 and 11-09, planner 0.65) fix8 returned 24 of the 25 balls it
+reached and fix6 73 of 100 (p = 0.014), and fix8 won both sessions that ran the two; fix8 also returned all 12 of its late swings. In simulation they tie where the robot's friction is modelled (Isaac 86.9 / 86.3 %, net 5.6 / 3.2 %,
 racket 43 / 39 mm); fix8 has the calmer feet (slide p95 0.060 vs 0.081 m/s) and loses 3 points on the low-friction standard test. Only the robot can tell.
 
 **Bad pelvis frames.** `pingpong/deploy/pelvis_gate.py` leaves out pelvis samples further from the last good one than the pelvis can have moved (up to

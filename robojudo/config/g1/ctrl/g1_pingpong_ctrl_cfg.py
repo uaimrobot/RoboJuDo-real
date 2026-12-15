@@ -36,6 +36,9 @@ class PingPongSimWorldCtrlCfg(CtrlCfg):
     # 0.12 = the lab's 17-29 % of frames without a ball sample there, 2026-11-02)
     pelvis_pivot: tuple[float, float, float] = (0.0, 0.0, 0.0)  # a Motive pivot off the pelvis origin (the pelvis origin seen from it, pelvis
     # axes; a test of the legs' height check and of run_perception.py --pelvis-pivot, which undoes it)
+    rigid_bodies: str = "pelvis"  # the robot's rigid bodies the cameras stream (2026-12-11): pelvis | torso | both (torso_link as a torso
+    # rigid body, its axes torso_link's, its pivot torso_pivot from it: the player's --pose-body torso; both: a calibration recording)
+    torso_pivot: tuple[float, float, float] = (0.0, 0.0, 0.0)  # torso_link's origin seen from the torso rigid body's pivot (its axes)
     table_markers: bool = True  # markers on the table's corners (for perception's calibration)
     table_rigid_body: bool = True  # ... tracked as Motive's "table" rigid body (the recommended real setup): sent apart from the unlabeled
     # markers, never taken for the ball, on during play (perception watches the table). False: plain markers, taken off when play starts

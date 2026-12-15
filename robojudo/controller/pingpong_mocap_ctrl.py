@@ -74,20 +74,24 @@ class PingPongPerceptionCtrl(Controller):
         silent = np.inf if self.last_rx_wall is None else time.perf_counter() - self.last_rx_wall
         return {"msgs": msgs, "t": self.clock(), "silent_s": silent}
 
-    def wait_for_pelvis(self, timeout, tick=None, every=5.0):
-        """Block until perception sends a pelvis pose (or timeout s): returns that message or None. tick(): called meanwhile (a
-        simulation's world keeps its cameras running)."""
-        t0, last = time.perf_counter(), 0.0
+    def wait_for_pelvis(self, timeout, tick=None, every=5.0, body="pelvis"):
+        """Block until perception sends a pose of `body` (pelvis / torso: the policy's pose_body) or timeout s: returns that message
+        or None. tick(): called meanwhile (a simulation's world keeps its cameras running)."""
+        t0, last, n_other = time.perf_counter(), 0.0, 0
         while time.perf_counter() - t0 < timeout:
             if tick is not None:
                 tick()
             for m in self._take():
-                if m.pelvis_pos is not None:
+                mine, other = ((m.pelvis_pos, getattr(m, "torso_pos", None)) if body == "pelvis" else (getattr(m, "torso_pos", None), m.pelvis_pos))
+                if mine is not None:
                     return m
+                n_other += other is not None
             if time.perf_counter() - last > every:
                 last = time.perf_counter()
                 logger.warning(f"[PingPongPerceptionCtrl] waiting for perception on UDP {self.rx.port} "
-                               f"({time.perf_counter() - t0:.0f} s; {self.n_msgs} messages so far, none with the pelvis)")
+                               f"({time.perf_counter() - t0:.0f} s; {self.n_msgs} messages so far, none with the {body}"
+                               + (f"; {n_other} with the {'torso' if body == 'pelvis' else 'pelvis'} only: run perception and the player "
+                                  "with the same rigid body (--pose-body)" if n_other else "") + ")")
             time.sleep(1.0 / 240.0)
         return None
 
@@ -118,7 +122,8 @@ class PingPongSimWorldCtrl(Controller):
         self.emu = MocapEmulator(origin, R, hz=hz, noise=noise, latency=latency, pelvis_noise=c.pelvis_noise, clutter=c.clutter,
                                  rng=np.random.default_rng(c.seed + 552_113), ball_stickers=c.ball_stickers,
                                  pelvis_pivot=c.pelvis_pivot, ball_noise=ball_noise[0] if ball_noise else None,
-                                 far_drop=c.far_drop)
+                                 far_drop=c.far_drop, **({} if getattr(c, "rigid_bodies", "pelvis") == "pelvis" else
+                                                         dict(torso_pivot=getattr(c, "torso_pivot", (0.0, 0.0, 0.0)))))
         nl, nr, fl = self.emu.table_markers()
         self.frame = TableFrame.from_markers(nl, nr, fl, near_edge_x=config.table()["table"]["near_edge_x"])  # for in-process runs only
         T = config.table()["table"]
@@ -191,12 +196,21 @@ class PingPongSimWorldCtrl(Controller):
         from pingpong.deploy.library import quat_mat
 
         env = self.env
-        self.emu.add_pelvis(t, env.data.qpos[:3].copy(), quat_mat(env.data.qpos[3:7]))
+        rb = getattr(self.cfg_ctrl, "rigid_bodies", "pelvis")
+        if rb in ("pelvis", "both"):
+            self.emu.add_pelvis(t, env.data.qpos[:3].copy(), quat_mat(env.data.qpos[3:7]))
+        if rb in ("torso", "both"):  # torso_link (2026-12-11): a torso rigid body, its mount = the config's torso_pivot
+            if getattr(self, "_torso_id", None) is None:
+                import mujoco
+
+                self._torso_id = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "torso_link")
+            self.emu.add_torso(t, env.data.xpos[self._torso_id].copy(), env.data.xmat[self._torso_id].reshape(3, 3).copy())
         frames = self.emu.poll(t, hide_ball=hide_ball)
         if self.tx is not None:
             for f in frames:  # world clock; the age is the cameras' latency
                 env.cam_last_seq = self.tx.send(f.t, f.t_arrival - f.t, f.pelvis_pos, f.pelvis_quat, f.markers, world_clock=True,
-                                                table_markers=f.table_markers)
+                                                table_markers=f.table_markers, torso_pos=getattr(f, "torso_pos", None),
+                                                torso_quat=getattr(f, "torso_quat", None))
         return frames
 
     def publish_waiting(self, t_world):

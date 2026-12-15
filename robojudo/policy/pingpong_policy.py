@@ -38,6 +38,36 @@ class PingPongPolicy(Policy):
                              racket_z_offset=c.racket_z_offset, script_plans=c.script_plans,
                              manual_port=c.manual_port, manual_host=c.manual_host, avoid_late=c.avoid_late, late_types=tuple(c.late_types),
                              planner_paddle_e=c.planner_paddle_e)
+        if c.replane_max is not None:
+            if not hasattr(rcfg, "replane_max"):
+                raise ValueError("replane_max is set but this pingpong package has no re-plane (version-0): leave it unset")
+            rcfg.replane_max = float(c.replane_max)
+        if c.inside_step_pref is not None:
+            if not hasattr(rcfg, "inside_step_pref"):
+                raise ValueError("inside_step_pref is set but this pingpong package has no inside-step preference (version-0): leave it unset")
+            rcfg.inside_step_pref = float(c.inside_step_pref)
+        if c.aim_correction:
+            if not hasattr(rcfg, "aim_correction"):
+                raise ValueError("aim_correction is set but this pingpong package has no aim correction (older than 2026-12-08): leave it unset")
+            rcfg.aim_correction = str(c.aim_correction)
+        if c.aim_late:
+            if not hasattr(rcfg, "aim_late"):
+                raise ValueError("aim_late is set but this pingpong package has no late aim correction (older than 2026-12-09): leave it unset")
+            rcfg.aim_late = str(c.aim_late)
+        if c.aim_range != "inner":
+            if not hasattr(rcfg, "aim_range"):
+                raise ValueError("aim_range is set but this pingpong package has no aim ranges (older than 2026-12-09): leave it at inner")
+            rcfg.aim_range = str(c.aim_range)
+        if getattr(c, "aim_plan", None):  # (2026-12-12: the shot-by-shot aim)
+            if not hasattr(rcfg, "aim_plan"):
+                raise ValueError("aim_plan is set but this pingpong package has no aim plans (older than 2026-12-12): leave it unset")
+            rcfg.aim_plan = str(c.aim_plan)
+        for key in ("pose_body", "torso_q_age", "pose_record"):  # (2026-12-11: a torso rigid body)
+            v, default = getattr(c, key, None), {"pose_body": "pelvis", "torso_q_age": 0.0, "pose_record": None}[key]
+            if v != default:
+                if not hasattr(rcfg, key):
+                    raise ValueError(f"{key} is set but this pingpong package has no torso rigid body (older than 2026-12-11): leave it unset")
+                setattr(rcfg, key, v)
         self.rt = PingPongRuntime(c.checkpoint, None, rcfg, actor_path=c.actor_path, seed=c.seed)
         if list(self.rt.lib.joint_names) != list(c.obs_dof.joint_names):
             raise ValueError("the swing library's joint order differs from PingPongPolicyCfg.obs_dof (the checkpoint's run changed?)")

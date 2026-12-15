@@ -419,11 +419,36 @@ def main():
     ap.add_argument("--manual-host", type=str, default=None, help="the interface --manual listens on (default 127.0.0.1; 0.0.0.0 for "
                     "a console on another computer)")
     ap.add_argument("--compute-scale", type=float, default=None, help="x the measured planner time (0 = instant)")
+    ap.add_argument("--replane-max", type=float, default=None, help="m: a late re-plan may move the committed strike plane + station "
+                    "forward / back by up to this (0 = off; default: the pingpong package's, version-1 0.10)")
+    ap.add_argument("--inside-step-pref", type=float, default=None, help="m: a plan whose sideways step toward the body (a forehand's left) "
+                    "is larger than this only when no stroke type at any forward / back step needs less (0 = off; default: the pingpong "
+                    "package's, version-1 0.3)")
+    ap.add_argument("--aim-correction", type=str, default=None, help="the learned per-ball aim correction json for THIS checkpoint "
+                    "(pingpong-relative, e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000; default: off)")
+    ap.add_argument("--aim-late", type=str, default=None, help="the late aim correction json for THIS checkpoint: the aim correction "
+                    "decided again at the re-plans up to 250 ms before the strike (pingpong-relative, e.g. "
+                    "data/aim_calib/aim_late_s5L_31000_250.json for s5_land model_31000; needs --aim-correction; default: off)")
+    ap.add_argument("--aim-range", choices=["inner", "whole"], default=None, help="where the returns are aimed: inner = the inner 3 x 3 "
+                    "tiles of a 5 x 5 grid (default, as before), whole = the whole far half incl. the row next to the net; the aim "
+                    "corrections must be that range's (whole: data/aim_calib/aim_mlp_s5L_31000_wh.json + aim_late_s5L_31000_wh_250.json)")
+    ap.add_argument("--aim-plan", type=str, default=None, help="aim shot by shot, cycled (2026-12-12): 'ROW,COL[@SPEED]; ...' on the "
+                    "5 x 5 grid of the far half, ROW 1-5 from the net, COL 1-5 from the robot's right, SPEED = the ball speed off the "
+                    "racket in m/s; '*' = a random tile (or the usual random aim). E.g. '3,3', '2,2; 2,4; 4,2; 4,4', '3,3@5.0', '*@5.5'. "
+                    "Tiles outside --aim-range are refused (inner: rows and columns 2-4). Default: random aim")
     ap.add_argument("--planner-e", type=float, default=None, help="the paddle restitution the planner assumes (default: PingPongPolicyCfg's 0.65); "
                     "the policy must have been trained on it (staged_fix8: 0.56-0.74)")
     ap.add_argument("--avoid-late", nargs="*", default=None, metavar="TYPE",
                     help="planner: a footwork step or another stroke type that starts on time before a late swing; the stroke types "
                     "given (default: forehand backhand) first for the balls that are late anyway")
+    ap.add_argument("--pose-body", choices=["pelvis", "torso"], default=None, help="the rigid body perception tracks (2026-12-11): pelvis "
+                    "(default) or torso = a torso / head rigid body turned into the pelvis pose with the waist angles; perception must "
+                    "stream the same (natnet_relay.py --torso NAME, its mount from torso_calibration.py). Sim: the world's cameras stream it")
+    ap.add_argument("--torso-q-age-ms", type=float, default=None, help="torso: how much older the joint angles are than the step "
+                    "(torso_calibration.py measures it; default 0)")
+    ap.add_argument("--pose-record", type=str, nargs="?", const="", default=None, help="write every torso frame with the waist angles "
+                    "of its capture time and the pelvis when seen (torso_calibration.py's input; perception must stream BOTH rigid bodies). "
+                    "A name goes into logs/pingpong/ (logs/pingpong-sim/), as --log")
     ap.add_argument("--checkpoint", type=str, default=None)
     ap.add_argument("--actor-path", type=str, default=None)
     ap.add_argument("--start-offset", type=float, nargs=3, default=[0.0, 0.0, 0.0], metavar=("FWD", "LEFT", "YAW_DEG"), help="sim: start off home")
@@ -440,6 +465,14 @@ def main():
         cfg.policy.record_shots = True
     if a.pelvis_stale_ms is not None:
         cfg.policy.pelvis_stale_s = a.pelvis_stale_ms / 1000.0
+    if a.pose_body is not None:
+        cfg.policy.pose_body = a.pose_body
+    if a.torso_q_age_ms is not None:
+        cfg.policy.torso_q_age = a.torso_q_age_ms / 1000.0
+    if a.pose_record is not None:
+        cfg.policy.pose_record = log_path(a.pose_record, "poses", sim)
+        logger.info(f"--pose-record: torso frames + waist angles (+ the pelvis) will be written to {cfg.policy.pose_record} at the end")
+    pose_body = getattr(cfg.policy, "pose_body", "pelvis")
     for c in cfg.ctrl:
         if c.ctrl_type == "PingPongSimWorldCtrl":
             for k in ("balls", "env_idx", "n_shots", "random", "sensing", "opti_frame", "seed"):
@@ -447,6 +480,8 @@ def main():
                     setattr(c, k, getattr(a, k))
             if a.far_drop is not None:
                 c.far_drop = a.far_drop
+            if pose_body == "torso" or a.pose_record is not None:  # the world's cameras stream the torso (both: a calibration recording)
+                c.rigid_bodies = "both" if a.pose_record is not None else "torso"
             if a.fake_pivot is not None:
                 c.pelvis_pivot = tuple(a.fake_pivot)
             if a.raw_to and c.send_to:
@@ -463,6 +498,18 @@ def main():
         cfg.policy.compute_scale = a.compute_scale
     if a.planner_e is not None:
         cfg.policy.planner_paddle_e = a.planner_e
+    if a.replane_max is not None:
+        cfg.policy.replane_max = a.replane_max
+    if a.inside_step_pref is not None:
+        cfg.policy.inside_step_pref = a.inside_step_pref
+    if a.aim_correction:
+        cfg.policy.aim_correction = a.aim_correction
+    if a.aim_late:
+        cfg.policy.aim_late = a.aim_late
+    if a.aim_range:
+        cfg.policy.aim_range = a.aim_range
+    if a.aim_plan:
+        cfg.policy.aim_plan = a.aim_plan
     if a.avoid_late is not None:
         cfg.policy.avoid_late, cfg.policy.late_types = True, list(a.avoid_late) or ["forehand", "backhand"]
     if a.script_plans:
@@ -497,6 +544,8 @@ def main():
     ctrls = {c.inst.__class__.__name__: c.inst for c in pipeline.ctrl_manager.controllers.values()}
     sim_ctrl, perc = ctrls.get("PingPongSimWorldCtrl"), ctrls.get("PingPongPerceptionCtrl")
     lib, jmap = policy.rt.lib, policy.rt.jmap
+    if getattr(policy.rt, "aim_plan", None) is not None:
+        logger.info(f"[player] {policy.rt.aim_plan.describe()}")
     rec = dict(t=[], pelvis_age=[], mode=[], tts=[], ok=[])
     stop_reason, height = None, None
 
@@ -510,7 +559,14 @@ def main():
                     paddle_extra_mass_kg=getattr(cfg.env, "paddle_extra_mass", None) if sim else None,
                     script_plans=cfg.policy.script_plans, manual_port=cfg.policy.manual_port,
                     avoid_late=cfg.policy.late_types if cfg.policy.avoid_late else None, planner_e=cfg.policy.planner_paddle_e,
-                    pelvis_check=height.report() if height is not None else None,
+                    replane_max=getattr(policy.rt.cfg, "replane_max", None),
+                    inside_step_pref=getattr(policy.rt.cfg, "inside_step_pref", None),
+                    aim_correction=getattr(policy.rt.cfg, "aim_correction", None),
+                    aim_late=getattr(policy.rt.cfg, "aim_late", None),
+                    aim_range=getattr(policy.rt.cfg, "aim_range", None),
+                    aim_plan=getattr(policy.rt.cfg, "aim_plan", None),
+                    pelvis_check=height.report() if height is not None else None, pose_body=pose_body,
+                    torso_q_age=getattr(cfg.policy, "torso_q_age", None) if pose_body == "torso" else None,
                     pelvis_gate=dict(refused=gate.n_refused_total, forced=gate.n_forced) if gate is not None else None)
         return dict(meta=meta, results=list(env.results) if sim else [], shots=list(policy.rt.shots))
 
@@ -548,18 +604,19 @@ def main():
                     env.viewer.render()
 
         try:
-            m = perc.wait_for_pelvis(a.wait_perception, tick=tick)
+            m = perc.wait_for_pelvis(a.wait_perception, tick=tick, body=pose_body)
         except KeyboardInterrupt:
             logger.warning("Ctrl-C while waiting for perception: nothing was moved")
             return leave("Ctrl-C while waiting for perception (no pelvis pose had arrived)")
         if m is None:
-            logger.error(f"no pelvis pose from perception within {a.wait_perception:.0f} s: is run_perception.py running and sending to "
-                         f"UDP {perc.rx.port}? Nothing was moved.")
-            return leave(f"no pelvis pose from perception within {a.wait_perception:.0f} s")
+            logger.error(f"no {pose_body} pose from perception within {a.wait_perception:.0f} s: is run_perception.py running and sending "
+                         f"to UDP {perc.rx.port}? Nothing was moved.")
+            return leave(f"no {pose_body} pose from perception within {a.wait_perception:.0f} s")
         src = perc.rx.last_addr
-        msg = (f"perception is up ({'messages from ' + src[0] if src else ''}): pelvis at ({m.pelvis_pos[0]:+.3f}, {m.pelvis_pos[1]:+.3f}, "
-               f"{m.pelvis_pos[2]:.3f}) m in the table frame, "
-               f"heading {np.degrees(np.arctan2(m.pelvis_R[1, 0], m.pelvis_R[0, 0])):+.1f} deg")
+        p_, R_ = (m.pelvis_pos, m.pelvis_R) if pose_body == "pelvis" else (m.torso_pos, m.torso_R)
+        msg = (f"perception is up ({'messages from ' + src[0] if src else ''}): {'pelvis' if pose_body == 'pelvis' else 'torso_link'} at "
+               f"({p_[0]:+.3f}, {p_[1]:+.3f}, {p_[2]:.3f}) m in the table frame, heading {np.degrees(np.arctan2(R_[1, 0], R_[0, 0])):+.1f} deg"
+               + ("" if pose_body == "pelvis" else " (the pelvis follows with the waist angles)"))
         if sim:  # in simulation the truth is known: how good is perception's calibration?
             from pingpong.deploy.library import quat_mat
 
@@ -712,6 +769,11 @@ def main():
         raise
     finally:
         log_ok = run_log.finish() if run_log else False  # first: nothing below may keep the record from being written
+        if getattr(cfg.policy, "pose_record", None):
+            try:
+                policy.rt.write_pose_record()
+            except Exception as e:  # noqa: BLE001
+                logger.error(f"pose record not written: {e!r}")
         wall = time.perf_counter() - t_wall0
         logger.info(f"{n} control steps in {wall:.1f} s wall ({n * dt:.1f} s of control); late steps {drops}")
         timer.report(dt * 1000.0)
