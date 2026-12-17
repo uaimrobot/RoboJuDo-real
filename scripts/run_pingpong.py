@@ -374,6 +374,40 @@ class RunLog:
             return False
 
 
+def what_runs(checkpoint):
+    """For the log's meta: the command line, the two programs' git commits, and the checkpoint file's own fingerprint (a name can be reused)."""
+    out = dict(args=sys.argv[1:])
+    try:
+        import hashlib
+
+        with open(checkpoint, "rb") as f:
+            out["checkpoint_sha256"] = hashlib.sha256(f.read()).hexdigest()[:12]
+        from pingpong.deploy.recording import code_version  # (a pingpong package older than the recording has none)
+        from robojudo.utils.pingpong_path import pingpong_root
+
+        out["pingpong_version"] = code_version(pingpong_root())
+        out["robojudo_version"] = code_version(os.path.dirname(LOG_ROOT))
+    except Exception as e:  # noqa: BLE001
+        logger.info(f"--log: not everything about the versions is known ({e!r})")
+    return out
+
+
+def give_log(perc, path):
+    """--log's file to the Motive PC when it records (run_motive_pc.py run --record puts it into the run's recording). The last thing the program
+    does: the motors are released. Ctrl-C skips it; the file stays here in any case."""
+    rx = getattr(perc, "rx", None)
+    if getattr(rx, "log_to", None) is None:  # nobody asked (or a pingpong package older than the recording)
+        return
+    try:
+        from pingpong.deploy.recording import offer_log
+
+        offer_log(rx, path, say=lambda s: print(s, flush=True))
+    except KeyboardInterrupt:
+        print(f"not given to the Motive PC: the log is only here, {path}")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"the log could not be given to the Motive PC ({e!r}): it is only here, {path}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-c", "--config", default="g1_pingpong")
@@ -548,6 +582,7 @@ def main():
         logger.info(f"[player] {policy.rt.aim_plan.describe()}")
     rec = dict(t=[], pelvis_age=[], mode=[], tts=[], ok=[])
     stop_reason, height = None, None
+    runs = what_runs(cfg.policy.checkpoint) if a.log else {}  # (now, before anything moves)
 
     def build_log():
         if not a.log.endswith(".json"):
@@ -567,7 +602,7 @@ def main():
                     aim_plan=getattr(policy.rt.cfg, "aim_plan", None),
                     pelvis_check=height.report() if height is not None else None, pose_body=pose_body,
                     torso_q_age=getattr(cfg.policy, "torso_q_age", None) if pose_body == "torso" else None,
-                    pelvis_gate=dict(refused=gate.n_refused_total, forced=gate.n_forced) if gate is not None else None)
+                    pelvis_gate=dict(refused=gate.n_refused_total, forced=gate.n_forced) if gate is not None else None, **runs)
         return dict(meta=meta, results=list(env.results) if sim else [], shots=list(policy.rt.shots))
 
     run_log = RunLog(a.log, build_log) if a.log else None
@@ -577,9 +612,12 @@ def main():
         """An exit before the control loop: the log is still written (meta.stop says why), the motors are released."""
         nonlocal stop_reason
         stop_reason = reason
-        if run_log is not None and run_log.finish():
+        log_ok = run_log is not None and run_log.finish()
+        if log_ok:
             print(f"-> {a.log}")
         env.shutdown()
+        if log_ok:
+            give_log(perc, a.log)
         return 1
 
     if sim:
@@ -795,6 +833,8 @@ def main():
         if log_ok:
             print(f"-> {a.log}")
         env.shutdown()
+        if log_ok:
+            give_log(perc, a.log)
 
 
 if __name__ == "__main__":

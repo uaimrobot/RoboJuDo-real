@@ -297,6 +297,8 @@ control step, the paddle face from the joint angles. Then, on any computer with 
 python scripts/run_pingpong.py -c g1_pingpong_real --log      # robot -> logs/pingpong/shots_<date>_<time>.json, written when it ends
 python scripts/deploy/analyze_shots.py <RoboJuDo>/logs/pingpong/shots_20261102_1430.json --shots    # pingpong folder
 ```
+With the Motive PC's `run_motive_pc.py run --record` the log also goes over to that PC when the program ends, after the motors are released, into one
+file with Motive's data (`pingpong/deploy/recording.py`; `session.py --extract` takes it out again). It stays in `logs/pingpong/` too.
 It splits each shot into the ball model (predicted vs seen ball at the strike), timing (swing vs ball at the hitting plane), the racket
 (closest approach of the face to its target) and the ball's closest approach to the face. Compare with simulation, same command with
 `-c g1_pingpong --log sim.json` (8 balls, all returned: ball model 5 mm, racket 27 mm ~40 ms after the commanded strike, ball 42 mm from
