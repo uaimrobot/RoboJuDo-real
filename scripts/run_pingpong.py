@@ -50,6 +50,7 @@ if "--window" in _sys.argv and os.environ.get("MUJOCO_GL") in ("egl", "osmesa"):
 import argparse
 import json
 import logging
+import re
 import sys
 import threading
 import time
@@ -63,6 +64,78 @@ from robojudo.config.config_manager import ConfigManager
 from robojudo.pipeline.rl_pipeline import RlPipeline
 
 logger = logging.getLogger("robojudo")
+
+
+class TerminalCopy:
+    """--log: what this program writes to the terminal (stdout and stderr: print(), the robojudo logger, logging), kept for the log's
+    `terminal` (2026-12-22: the record reached the Motive PC's recording, but not the terminal's warnings and end-of-run tables).
+    A line = [time.perf_counter() s (the clock of the log's other times and of the answers to the Motive PC), its text without colours].
+
+    The terminal gets every write first, unchanged. The copy is an append to memory: no I/O, never raises (the robojudo logger once froze
+    the control loop on a blocked terminal write, robojudo/utils/logger.py). Bounded: the first HEAD lines and the last TAIL, the number
+    left out between them counted; a line longer than WIDTH characters is cut."""
+
+    HEAD, TAIL, WIDTH = 5000, 50000, 4000
+
+    def __init__(self):
+        from collections import deque
+
+        self.lock = threading.RLock()  # (re-entrant: a write from a signal handler on the thread that holds it)
+        self.head, self.tail, self.n_left_out, self.partial = [], deque(maxlen=self.TAIL), 0, {}
+        self.ansi = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+    def install(self):
+        for name in ("stdout", "stderr"):
+            if getattr(sys, name) is not None:
+                setattr(sys, name, _TeeStream(getattr(sys, name), self, name))
+        return self
+
+    def add(self, name, s):
+        try:
+            t = round(time.perf_counter(), 4)
+            with self.lock:
+                *lines, rest = (self.partial.get(name, "") + (s if isinstance(s, str) else bytes(s).decode(errors="replace"))).split("\n")
+                self.partial[name] = rest[-self.WIDTH:]
+                for ln in lines:
+                    ln = self.ansi.sub("", ln.rstrip("\r").rsplit("\r", 1)[-1]).rstrip()[:self.WIDTH]  # \r: what the terminal shows
+                    if len(self.head) < self.HEAD:
+                        self.head.append([t, ln])
+                    else:
+                        self.n_left_out += len(self.tail) == self.TAIL
+                        self.tail.append([t, ln])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def lines(self):
+        with self.lock:
+            return self.head + list(self.tail)
+
+    def settle(self, timeout=1.0):
+        """Waits (up to timeout s) for the robojudo logger's queue to reach the terminal: its lines are written by a thread of their own."""
+        q = getattr(getattr(logger, "_robojudo_queue_listener", None), "queue", None)
+        t_end = time.perf_counter() + timeout
+        while q is not None and not q.empty() and time.perf_counter() < t_end:
+            time.sleep(0.01)
+        time.sleep(0.05)  # (the last record: taken from the queue, still being written)
+
+
+class _TeeStream:
+    """A terminal stream that also hands what is written to a TerminalCopy; everything else is the stream's own."""
+
+    def __init__(self, stream, copy, name):
+        self._stream, self._copy, self._name = stream, copy, name
+
+    def write(self, s):
+        n = self._stream.write(s)
+        self._copy.add(self._name, s)
+        return n
+
+    def writelines(self, lines):
+        for s in lines:
+            self.write(s)
+
+    def __getattr__(self, k):
+        return getattr(self._stream, k)
 
 
 class PelvisHeightCheck:
@@ -423,7 +496,8 @@ def main():
     ap.add_argument("--log", type=str, nargs="?", const="", default=None, help="write the run's record: .json = every shot's ball "
                     "samples, plans and paddle face per step (the shot recorder; pingpong scripts/deploy/analyze_shots.py reads it); "
                     ".npz = per-step timing. A name or relative path goes into this workspace's logs/pingpong/ (the robot) or logs/pingpong-sim/ (simulation); "
-                    "--log alone: <shots|shadow|manual>_<date>_<time>.json there")
+                    "--log alone: <shots|shadow|manual>_<date>_<time>.json there. Either one also holds what this program printed "
+                    "(`terminal`: [time.perf_counter, line], the end-of-run tables included)")
     ap.add_argument("--wait-perception", type=float, default=300.0, help="s to wait for the perception program before giving up")
     ap.add_argument("--perception-port", type=int, default=None, help="UDP port perception's messages come to (7780)")
     ap.add_argument("--raw-to", type=str, default=None, help="sim: host:port the simulated cameras send raw frames to (127.0.0.1:7770)")
@@ -487,6 +561,7 @@ def main():
     ap.add_argument("--actor-path", type=str, default=None)
     ap.add_argument("--start-offset", type=float, nargs=3, default=[0.0, 0.0, 0.0], metavar=("FWD", "LEFT", "YAW_DEG"), help="sim: start off home")
     a = ap.parse_args()
+    term = TerminalCopy().install() if a.log is not None else None  # first: the lines from here on go into --log's `terminal`
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = ConfigManager(config_name=a.config).get_cfg()
     sim = bool(cfg.env.is_sim)
@@ -585,8 +660,9 @@ def main():
     runs = what_runs(cfg.policy.checkpoint) if a.log else {}  # (now, before anything moves)
 
     def build_log():
+        terminal = term.lines() if term is not None else []
         if not a.log.endswith(".json"):
-            return {k: list(v) for k, v in rec.items()}
+            return dict({k: list(v) for k, v in rec.items()}, terminal_t=[r[0] for r in terminal], terminal_text=[r[1] for r in terminal])
         gate = getattr(policy.rt, "pelvis_gate", None)  # (a pingpong package older than the gate has none)
         meta = dict(config=a.config, sim=sim, dry_run=a.dry_run, checkpoint=str(cfg.policy.checkpoint), cam_hz=cfg.policy.cam_hz,
                     date=time.strftime("%Y-%m-%d %H:%M:%S"), stop=stop_reason, n_busy=policy.rt.n_busy,
@@ -603,7 +679,8 @@ def main():
                     pelvis_check=height.report() if height is not None else None, pose_body=pose_body,
                     torso_q_age=getattr(cfg.policy, "torso_q_age", None) if pose_body == "torso" else None,
                     pelvis_gate=dict(refused=gate.n_refused_total, forced=gate.n_forced) if gate is not None else None, **runs)
-        return dict(meta=meta, results=list(env.results) if sim else [], shots=list(policy.rt.shots))
+        return dict(meta=meta, results=list(env.results) if sim else [], shots=list(policy.rt.shots),
+                    terminal=dict(clock="time.perf_counter", lines=terminal, left_out=term.n_left_out if term is not None else 0))
 
     run_log = RunLog(a.log, build_log) if a.log else None
     on_hold = run_log.start if run_log else None
@@ -612,6 +689,8 @@ def main():
         """An exit before the control loop: the log is still written (meta.stop says why), the motors are released."""
         nonlocal stop_reason
         stop_reason = reason
+        if term is not None:
+            term.settle()  # (the reason was just logged)
         log_ok = run_log is not None and run_log.finish()
         if log_ok:
             print(f"-> {a.log}")
@@ -830,6 +909,9 @@ def main():
                 print(f"perception messages {perc.n_msgs}; lockstep timeouts {perc.n_lockstep_timeouts}")
             print(f"perception messages used {rt.n_frames}; detected shots {len(rt.shots)}; swings: {[s.get('swing') for s in rt.shots]}; "
                   f"shots while busy {rt.n_busy}; dry-run style torque excess steps (joints): {int((monitor.torque_over > 0).sum())}")
+        if log_ok and term is not None:  # once more, now with the end-of-run tables above in its terminal lines (the first write stays if not)
+            term.settle()
+            run_log.finish()
         if log_ok:
             print(f"-> {a.log}")
         env.shutdown()
