@@ -75,6 +75,11 @@ class PingPongPolicyCfg(PolicyCfg):
     # MuJoCo (2026-12-22, model_31000, 256 serve-like balls): returned 1.2 -> 65 %, but the paddle touched the TABLE on 59 % of them (these
     # balls come through 7-13 cm lower after two bounces; 8 % on ordinary balls, unchanged by this setting). 2026-12-24 (RoboJuDo MuJoCo):
     # fix8 tripped the 40 deg pelvis-tilt stop twice in 158 serve-like balls with it on (model_31000: none in 256); ordinary balls identical
+    skip_swings: list[str] = []  # swings the planner never chooses (--skip-swings): swing names (e.g. block_fh) or stroke type names (e.g.
+    # forehand = all its tempos) of the checkpoint's library, on top of the checkpoint's own exclusions. [] = off. Re-plans keep the swing
+    # already chosen. A name the library lacks is refused at start. Needs a pingpong package from 2026-12-24 (version-1 dda32ba). MuJoCo
+    # (2026-12-24, model_31000, lab-like sensing, the 12-23 real normal throws): [block_fh, fh_drive_p35] returned 75.3 -> 81.6 %, the
+    # paddle touching the table 2.5 -> 4.4 %; one of the two alone ~ +1-2 points; standard balls unchanged (91 %)
     aim_correction: str | None = None  # the learned per-ball aim correction json for THIS checkpoint (--aim-correction; pingpong-relative,
     # e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000). None: off. Fitted in MuJoCo only (version-1, 2026-12-08)
     aim_late: str | None = None  # the late aim correction json for THIS checkpoint (--aim-late; pingpong-relative, e.g.

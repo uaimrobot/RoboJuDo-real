@@ -52,6 +52,10 @@ class PingPongPolicy(Policy):
                 raise ValueError("far_bounce_restart is set but this pingpong package has no far-bounce restart (older than 2026-12-22): "
                                  "leave it unset")
             rcfg.far_bounce_restart = bool(c.far_bounce_restart)
+        if c.skip_swings:
+            if not hasattr(rcfg, "skip_swings"):
+                raise ValueError("skip_swings is set but this pingpong package cannot skip swings (older than 2026-12-24): leave it empty")
+            rcfg.skip_swings = tuple(str(x) for x in c.skip_swings)
         if c.aim_correction:
             if not hasattr(rcfg, "aim_correction"):
                 raise ValueError("aim_correction is set but this pingpong package has no aim correction (older than 2026-12-08): leave it unset")

@@ -133,6 +133,14 @@ twice in 158 such balls (2026-12-24, RoboJuDo MuJoCo; model_31000: none in 256).
 joint targets, ball for ball). It is untested on the robot: watch the table and the tilt, and the run log's `meta.far_bounce_restart`
 records the value used.
 
+**Skipping swings.** `--skip-swings NAME ...` stops the planner from choosing those swings: swing names (e.g. `block_fh`) or stroke
+type names (e.g. `forehand` = all its tempos) of the checkpoint's library. Off by default; needs version-1's pingpong files from
+dda32ba (2026-12-24). A name the library lacks stops the program at start. For model_31000, `--skip-swings block_fh fh_drive_p35` was tested in
+MuJoCo on the 12-23 robot runs' normal throws (138 real balls, launch fitted from their samples, lab-like sensing, 4 seeds): returned
+75.3 → 81.6 % (each seed 81–83 % vs 73–79 %), most of the gain from balls moved to `yt_fh_high` and `ttmd6_fh_push_p5`. Either swing
+alone gave only +1–2 points. The paddle touched the table more often (2.5 → 4.4 % of balls). On the standard balls nothing changed
+(91 %). It is untested on the robot: watch the table, and the run log's `meta.skip_swings` records the swings skipped.
+
 **B2. Network.** The control PC on the G1's subnet (192.168.123.x): `NET_IF` in `robojudo/config/g1/g1_pingpong_cfg.py`. Perception may run
 on the control PC (default ports, localhost) or elsewhere (`--send <player host>:7780`).
 
