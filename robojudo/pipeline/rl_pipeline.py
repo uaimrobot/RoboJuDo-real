@@ -42,6 +42,8 @@ class PolicyWrapper:
         env_data_adapted = env_data.copy()
         env_data_adapted.dof_pos = self.obs_adapter.fit(env_data_adapted.dof_pos)
         env_data_adapted.dof_vel = self.obs_adapter.fit(env_data_adapted.dof_vel)
+        if env_data_adapted.get("dof_tau") is not None:  # (the motors' torque, where the env has it: into the same order as dof_pos)
+            env_data_adapted.dof_tau = self.obs_adapter.fit(env_data_adapted.dof_tau)
         return self.policy.get_observation(env_data_adapted, ctrl_data)
 
     def get_action(self, obs):

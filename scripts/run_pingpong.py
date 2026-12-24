@@ -364,6 +364,20 @@ def hold_guard(pipeline, env, dt, reason, on_hold=None):
 LOG_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")  # (logs/ is git-ignored)
 
 
+def _joint_degrees(items, flag):
+    """['JOINT=DEG', ...] -> {joint: rad}; exits on a malformed item (the env checks the joint names)."""
+    out = {}
+    for item in items:
+        name, sep, deg = item.partition("=")
+        try:
+            out[name.strip()] = float(np.radians(float(deg)))
+        except ValueError:
+            sep = ""
+        if not sep or not name.strip():
+            sys.exit(f"{flag} {item!r}: expected JOINT=DEG, e.g. right_shoulder_roll_joint=-7")
+    return out
+
+
 def log_dir(sim):
     """The robot's logs and the simulation's are kept apart."""
     return os.path.join(LOG_ROOT, "pingpong-sim" if sim else "pingpong")
@@ -511,6 +525,20 @@ def main():
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--paddle-extra-mass", type=float, default=None, help="sim: kg added to the paddle at the blade centre (a test of "
                     "the arm's sag with the real, heavier paddle)")
+    ap.add_argument("--joint-friction-share", type=float, default=None, help="sim: each joint measured on the real G1 gets this share of "
+                    "its measured sticking friction (pingpong.robot.actuators.FRICTION_MEASURED; 1 = all of it) instead of the model's "
+                    "0.1 N m")
+    ap.add_argument("--joint-damping-share", type=float, default=None, help="sim: speed-dependent friction on the waist and arm joints, "
+                    "this x each joint's kd per rad/s (as if its kd were (1 + this) x)")
+    ap.add_argument("--action-delay-ms", type=float, default=None, help="sim: every command reaches the motors this many ms late "
+                    "(a delay in the whole loop; the motors' PD keeps running at the physics rate on the late target)")
+    ap.add_argument("--joint-correction", action="append", default=None, metavar="JOINT=DEG",
+                    help="robot and simulation: add this to the joint's sensor reading (and take it off the target sent to its motor), in "
+                    "degrees: a joint that reads wrong by a known amount, as the TRUE angle minus the reading (the pose check: "
+                    "right_shoulder_roll_joint=-7). The policy then sees and commands true angles. Repeatable")
+    ap.add_argument("--joint-reading-error", action="append", default=None, metavar="JOINT=DEG",
+                    help="sim: this joint's sensor reads wrong, by the TRUE angle minus the reading in degrees (the paddle check's fitted "
+                    "offset, e.g. right_shoulder_roll_joint=-7); the motors' PD and the policy see the reading, as on the robot. Repeatable")
     ap.add_argument("--racket-z-offset", type=float, default=None, help="m added to the racket target's height in the policy's "
                     "observation (the arm sags below its target; the planner and the ball keep the true height)")
     ap.add_argument("--far-drop", type=float, default=None, help="sim: each sticker also lost with this probability beyond x 2.2 m "
@@ -599,6 +627,28 @@ def main():
             c.port = a.perception_port
     if a.paddle_extra_mass is not None and sim:
         cfg.env.paddle_extra_mass = a.paddle_extra_mass
+    if a.joint_friction_share is not None:
+        if not sim:
+            logger.error("--joint-friction-share changes the simulation only: ignored on the real robot")
+        else:
+            cfg.env.joint_friction_share = a.joint_friction_share
+    if a.joint_damping_share is not None:
+        if not sim:
+            logger.error("--joint-damping-share changes the simulation only: ignored on the real robot")
+        else:
+            cfg.env.joint_damping_share = a.joint_damping_share
+    if a.action_delay_ms is not None:
+        if not sim:
+            logger.error("--action-delay-ms changes the simulation only: ignored on the real robot")
+        else:
+            cfg.env.action_delay = a.action_delay_ms / 1000.0
+    if a.joint_correction:
+        cfg.env.joint_zero_correction = _joint_degrees(a.joint_correction, "--joint-correction")
+    if a.joint_reading_error:
+        if not sim:
+            logger.error("--joint-reading-error changes the simulation only: ignored on the real robot")
+        else:
+            cfg.env.joint_reading_error = _joint_degrees(a.joint_reading_error, "--joint-reading-error")
     if a.racket_z_offset is not None:
         cfg.policy.racket_z_offset = a.racket_z_offset
     if a.ball_noise_mm is not None:
@@ -668,6 +718,12 @@ def main():
                     date=time.strftime("%Y-%m-%d %H:%M:%S"), stop=stop_reason, n_busy=policy.rt.n_busy,
                     ball_noise_m=cfg.policy.noise, racket_z_offset_m=cfg.policy.racket_z_offset,
                     paddle_extra_mass_kg=getattr(cfg.env, "paddle_extra_mass", None) if sim else None,
+                    joint_friction_share=getattr(cfg.env, "joint_friction_share", None) if sim else None,
+                    joint_damping_share=getattr(cfg.env, "joint_damping_share", None) if sim else None,
+                    action_delay_ms=1000.0 * float(getattr(cfg.env, "action_delay", 0.0) or 0.0) if sim else None,
+                    joint_reading_error_deg={k: float(np.degrees(v)) for k, v in (getattr(cfg.env, "joint_reading_error", None) or {}).items()}
+                    if sim else None,
+                    joint_correction_deg={k: float(np.degrees(v)) for k, v in (getattr(cfg.env, "joint_zero_correction", None) or {}).items()},
                     script_plans=cfg.policy.script_plans, manual_port=cfg.policy.manual_port,
                     avoid_late=cfg.policy.late_types if cfg.policy.avoid_late else None, planner_e=cfg.policy.planner_paddle_e,
                     replane_max=getattr(policy.rt.cfg, "replane_max", None),

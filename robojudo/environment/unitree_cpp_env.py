@@ -7,6 +7,7 @@ from unitree_cpp import RobotState, SportState, UnitreeController  # type: ignor
 from robojudo.environment import Environment, env_registry
 from robojudo.environment.env_cfgs import UnitreeEnvCfg
 from robojudo.environment.utils.guard_pose import GUARD_ARM_KD, GUARD_ARM_KP, build_guard_pose
+from robojudo.environment.utils.joint_vector import joint_vector
 from robojudo.tools.retarget import HandRetarget
 from robojudo.utils.rotation import TransformAlignment
 from robojudo.utils.util_func import quat_rotate_inverse_np
@@ -42,6 +43,12 @@ class UnitreeCppEnv(Environment):
         self.RemoteControllerHandler = None
         self._soft_stop_ramp = None  # set by soft_stop(), consumed each step() by _apply_soft_stop_ramp()
         self._guard_ramp = None  # set by guard_stop(), consumed each step() by _apply_guard_ramp()
+        # joints whose sensor reads wrong: added to the reading (update) and taken off every target sent (_motor_targets)
+        corr = getattr(cfg_env, "joint_zero_correction", None) or {}
+        self._zero_corr = joint_vector(self.joint_names, corr, "joint_zero_correction")
+        if self._zero_corr is not None:
+            logger.warning("[UnitreeCppEnv] joint zero correction (added to the reading, taken off the motor target): "
+                           + ", ".join(f"{n.replace('_joint', '')} {np.degrees(float(v)):+.2f} deg" for n, v in corr.items()))
 
         cfg_unitree: UnitreeEnvCfg.UnitreeCfg = cfg_env.unitree
 
@@ -127,6 +134,11 @@ class UnitreeCppEnv(Environment):
                 [self.robot_state.motor_state.dq[self._dof_idx[i]] for i in range(len(self._dof_idx))],
                 dtype=np.float32,
             )
+        tau = self.robot_state.motor_state.tau_est
+        self._dof_tau = np.array(tau if self._dof_idx is None else [tau[k] for k in self._dof_idx], dtype=np.float32)
+        corr = getattr(self, "_zero_corr", None)
+        if corr is not None:  # the true angles: reading + correction
+            self._dof_pos = (self._dof_pos + corr).astype(np.float32)
 
         if self.robot == "g1":
             quat = np.array(self.robot_state.imu_state.quaternion, dtype=np.float32)[[1, 2, 3, 0]]
@@ -298,6 +310,11 @@ class UnitreeCppEnv(Environment):
             "if torque needs to come off immediately."
         )
 
+    def _motor_targets(self, targets):
+        """Targets in true angles -> what the motors are sent (their PD acts on the raw reading): target - correction."""
+        targets = np.asarray(targets, dtype=np.float64)
+        return targets if self._zero_corr is None else targets - self._zero_corr
+
     def _apply_guard_ramp(self) -> bool:
         """Called once per step(): if guard_stop() is in progress (or held, post-ramp -- see
         guard_stop()'s docstring for why this never self-clears), push this tick's per-joint
@@ -320,7 +337,7 @@ class UnitreeCppEnv(Environment):
                 0.0,
             )
             self.set_gains(kp, kd)
-            self.unitree.step(target.tolist())
+            self.unitree.step(self._motor_targets(target).tolist())
         return True
 
     def guard_stop_recover(self):
@@ -347,7 +364,7 @@ class UnitreeCppEnv(Environment):
             #     logger.warning(f"JOINT out of LIMIT-> {delta}")
 
             # positions = pd_target_clipped
-            positions = pd_target
+            positions = self._motor_targets(pd_target)
             if self.enabled:
                 self.unitree.step(positions.tolist())
 

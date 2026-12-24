@@ -294,6 +294,11 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print the plan and the robot state's fields; no torque")
     ap.add_argument("--log", type=str, nargs="?", const="", default=None, help="the record: logs/pingpong/ (robot) or logs/pingpong-sim/")
     ap.add_argument("--compare", type=str, default=None, help="a simulation log of this script: print the robot's extra delay per joint")
+    ap.add_argument("--joint-friction-share", type=float, default=None, help="sim: measured sticking friction x this (run_pingpong.py's)")
+    ap.add_argument("--joint-damping-share", type=float, default=None, help="sim: speed-dependent friction on the waist and arms, this x "
+                    "each joint's kd (run_pingpong.py's)")
+    ap.add_argument("--action-delay-ms", type=float, default=None, help="sim: every command reaches the motors this many ms late "
+                    "(run_pingpong.py's)")
     a = ap.parse_args()
     if not 0.0 < a.amp <= AMP_MAX:
         sys.exit(f"--amp must be in (0, {AMP_MAX}] rad")
@@ -309,6 +314,14 @@ def main():
     sim = bool(cfg.env.is_sim)
     if sim:  # one env step = one loop (the physics at its own rate inside)
         cfg.env.sim_decimation = int(round(LOOP_DT / cfg.env.sim_dt))
+        if a.joint_friction_share is not None:
+            cfg.env.joint_friction_share = a.joint_friction_share
+        if a.joint_damping_share is not None:
+            cfg.env.joint_damping_share = a.joint_damping_share
+        if a.action_delay_ms is not None:
+            cfg.env.action_delay = a.action_delay_ms / 1000.0
+    elif a.joint_friction_share is not None or a.joint_damping_share is not None or a.action_delay_ms is not None:
+        sys.exit("--joint-friction-share / --joint-damping-share / --action-delay-ms change the simulation only")
     for c in cfg.ctrl:  # the policy needs its perception receiver, but nothing is read from it: any free port (none taken from a
         if c.ctrl_type == "PingPongPerceptionCtrl":  # player or perception left running)
             c.port = 0
@@ -408,7 +421,10 @@ def main():
         if log:
             meta = dict(config=a.config, sim=sim, date=t_start, joints_asked=joints, amp=a.amp, loop_dt=LOOP_DT, cmd_every=CMD_EVERY,
                         freqs=list(FREQS), hang_height=a.hang_height if sim else None, hang_body=a.hang_body if sim else None, stop=stop,
-                        stiffness={n: float(env.stiffness[env.joint_names.index(n)]) for n in joints}, state_fields=fields, rest=rest)
+                        stiffness={n: float(env.stiffness[env.joint_names.index(n)]) for n in joints}, state_fields=fields, rest=rest,
+                        joint_friction_share=getattr(cfg.env, "joint_friction_share", None) if sim else None,
+                        joint_damping_share=getattr(cfg.env, "joint_damping_share", None) if sim else None,
+                        action_delay_ms=1000.0 * float(getattr(cfg.env, "action_delay", 0.0) or 0.0) if sim else None)
             with open(log, "w") as f:
                 json.dump(dict(meta=meta, joints=results), f)
             print(f"-> {log}")

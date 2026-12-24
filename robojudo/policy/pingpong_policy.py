@@ -12,6 +12,7 @@ The ramp target of prepare() is the swing library's ready pose (get_init_dof_pos
 started from the ready pose. While no pelvis pose has arrived the previous joint targets are held.
 """
 
+import inspect
 import logging
 
 import numpy as np
@@ -69,6 +70,8 @@ class PingPongPolicy(Policy):
                     raise ValueError(f"{key} is set but this pingpong package has no torso rigid body (older than 2026-12-11): leave it unset")
                 setattr(rcfg, key, v)
         self.rt = PingPongRuntime(c.checkpoint, None, rcfg, actor_path=c.actor_path, seed=c.seed)
+        # the motors' torque goes into the shot log when the pingpong package can take it (version-1 from 2026-12-24 on)
+        self._log_tau = "tau" in inspect.signature(self.rt.observe).parameters
         if list(self.rt.lib.joint_names) != list(c.obs_dof.joint_names):
             raise ValueError("the swing library's joint order differs from PingPongPolicyCfg.obs_dof (the checkpoint's run changed?)")
         if not np.allclose(self.rt.jmap.default, self.default_pos):
@@ -108,7 +111,9 @@ class PingPongPolicy(Policy):
         from pingpong.deploy.table_frame import quat_xyzw_to_mat
 
         R = quat_xyzw_to_mat(env_data.base_quat)
-        obs, info = self.rt.observe(float(m["t"]), env_data.dof_pos, env_data.dof_vel, env_data.base_ang_vel, R.T @ np.array([0.0, 0.0, -1.0]))
+        extra = {"tau": env_data.get("dof_tau")} if self._log_tau else {}
+        obs, info = self.rt.observe(float(m["t"]), env_data.dof_pos, env_data.dof_vel, env_data.base_ang_vel, R.T @ np.array([0.0, 0.0, -1.0]),
+                                    **extra)
         self._ok = obs is not None
         self.last_info = info
         return (obs if self._ok else np.zeros(self.n_obs)), {"CALLBACK": [], "pingpong": info}

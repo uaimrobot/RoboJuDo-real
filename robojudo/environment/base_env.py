@@ -28,6 +28,7 @@ class Environment(ABC):
         # Feedback variables, all in radian
         self._dof_pos = np.zeros(self.num_dofs)
         self._dof_vel = np.zeros(self.num_dofs)
+        self._dof_tau = None  # the motors' torque, N m (an env that has it fills it in: the robot's tau_est, the simulation's torque)
         self._base_rpy = np.zeros(3)
         self._base_quat = np.array([0.0, 0.0, 0.0, 1.0])  # as x, y, z, w
         self._base_ang_vel = np.zeros(3)
@@ -117,6 +118,10 @@ class Environment(ABC):
     def dof_vel(self):
         return self._dof_vel.copy()
 
+    @property
+    def dof_tau(self):
+        return None if self._dof_tau is None else self._dof_tau.copy()
+
     # @property # TODO: disabled due to conflict with base_quat
     # def base_rpy(self):
     #     return self._base_rpy
@@ -162,6 +167,7 @@ class Environment(ABC):
         env_data = {
             "dof_pos": self.dof_pos,
             "dof_vel": self.dof_vel,
+            "dof_tau": self.dof_tau,
             # "base_rpy": self.base_rpy,
             "base_quat": self.base_quat,
             "base_ang_vel": self.base_ang_vel,

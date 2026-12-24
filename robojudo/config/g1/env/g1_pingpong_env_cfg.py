@@ -30,6 +30,22 @@ class G1PingPongMujocoEnvCfg(G1MujocoEnvCfg):
     headless: bool = True  # no viewer window
     solid_table: bool = True  # the table top, legs, net and posts collide with the robot
     paddle_extra_mass: float = 0.0  # kg added at the blade centre: the real paddle + connector are heavier than the model (sag test)
+    # The joints' Coulomb friction (MuJoCo frictionloss): None keeps the model's 0.1 N m on every joint; a number s sets each joint the
+    # real G1 was measured on (pingpong.robot.actuators.FRICTION_MEASURED, its sticking torque) to s x that value, the rest unchanged
+    joint_friction_share: float | None = None
+    # Speed-dependent (viscous) joint friction, MuJoCo joint damping: None keeps the model's 0; a number s gives every waist and arm joint
+    # (shoulders, elbows, wrists) a drag of s x its own kd per rad/s, the same as running that joint's kd at (1 + s) x. Legs unchanged
+    joint_damping_share: float | None = None
+    # s: every commanded target reaches the motors this late (the real loop's state read + policy + command), applied per physics step;
+    # the motors' PD law keeps running at the physics rate on the delayed target. 0: none
+    action_delay: float = 0.0
+    # {joint name: rad}: a joint sensor that reads wrong, as the TRUE angle minus what the sensor reads (the paddle check's fitted
+    # offset, e.g. right_shoulder_roll_joint -0.12). The motors' PD and the policy both see the reading, as on the robot. None: exact
+    joint_reading_error: dict | None = None
+    # {joint name: rad} added to that joint's sensor reading, and taken off the target sent to its motor: a joint whose sensor reads
+    # wrong by a known amount (the TRUE angle minus the reading, as the paddle / pose check measures it; 2026-12-24: right shoulder roll
+    # about -7 deg). The policy then sees and commands true angles. None: the readings as they are
+    joint_zero_correction: dict | None = None
 
 
 class G1PingPongUnitreeCfg(G1UnitreeCfg):
@@ -42,3 +58,7 @@ class G1PingPongRealEnvCfg(G1RealEnvCfg):
     forward_kinematic: ForwardKinematicCfg | None = None
     update_with_fk: bool = False
     born_place_align: bool = False
+    # {joint name: rad} added to that joint's sensor reading, and taken off the target sent to its motor: a joint whose sensor reads
+    # wrong by a known amount (the TRUE angle minus the reading, as the paddle / pose check measures it; 2026-12-24: right shoulder roll
+    # about -7 deg). The policy then sees and commands true angles. None: the readings as they are
+    joint_zero_correction: dict | None = None
