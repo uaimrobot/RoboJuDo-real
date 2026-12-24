@@ -560,6 +560,10 @@ def main():
     ap.add_argument("--inside-step-pref", type=float, default=None, help="m: a plan whose sideways step toward the body (a forehand's left) "
                     "is larger than this only when no stroke type at any forward / back step needs less (0 = off; default: the pingpong "
                     "package's, version-1 0.3)")
+    ap.add_argument("--far-bounce-restart", action="store_true", default=None, help="plan for balls thrown like a serve (a bounce on "
+                    "the thrower's half first): the estimator starts such a ball afresh from that bounce (default off). In MuJoCo the paddle "
+                    "then touched the TABLE on 59 %% of those balls (they come through 7-13 cm lower), and fix8 tripped the 40 deg tilt "
+                    "stop twice in 158: watch the table and the tilt")
     ap.add_argument("--aim-correction", type=str, default=None, help="the learned per-ball aim correction json for THIS checkpoint "
                     "(pingpong-relative, e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000; default: off)")
     ap.add_argument("--aim-late", type=str, default=None, help="the late aim correction json for THIS checkpoint: the aim correction "
@@ -661,6 +665,11 @@ def main():
         cfg.policy.replane_max = a.replane_max
     if a.inside_step_pref is not None:
         cfg.policy.inside_step_pref = a.inside_step_pref
+    if a.far_bounce_restart:
+        cfg.policy.far_bounce_restart = True
+        logger.warning("--far-bounce-restart: balls thrown like a serve are planned for; in MuJoCo the paddle touched the TABLE on 59 % "
+                       "of them (they come through 7-13 cm lower), and fix8 tripped the 40 deg tilt stop twice in 158: watch the "
+                       "table and the tilt")
     if a.aim_correction:
         cfg.policy.aim_correction = a.aim_correction
     if a.aim_late:
@@ -728,6 +737,7 @@ def main():
                     avoid_late=cfg.policy.late_types if cfg.policy.avoid_late else None, planner_e=cfg.policy.planner_paddle_e,
                     replane_max=getattr(policy.rt.cfg, "replane_max", None),
                     inside_step_pref=getattr(policy.rt.cfg, "inside_step_pref", None),
+                    far_bounce_restart=getattr(policy.rt.cfg, "far_bounce_restart", None),
                     aim_correction=getattr(policy.rt.cfg, "aim_correction", None),
                     aim_late=getattr(policy.rt.cfg, "aim_late", None),
                     aim_range=getattr(policy.rt.cfg, "aim_range", None),

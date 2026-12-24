@@ -47,6 +47,11 @@ class PingPongPolicy(Policy):
             if not hasattr(rcfg, "inside_step_pref"):
                 raise ValueError("inside_step_pref is set but this pingpong package has no inside-step preference (version-0): leave it unset")
             rcfg.inside_step_pref = float(c.inside_step_pref)
+        if c.far_bounce_restart is not None:
+            if not hasattr(rcfg, "far_bounce_restart"):
+                raise ValueError("far_bounce_restart is set but this pingpong package has no far-bounce restart (older than 2026-12-22): "
+                                 "leave it unset")
+            rcfg.far_bounce_restart = bool(c.far_bounce_restart)
         if c.aim_correction:
             if not hasattr(rcfg, "aim_correction"):
                 raise ValueError("aim_correction is set but this pingpong package has no aim correction (older than 2026-12-08): leave it unset")

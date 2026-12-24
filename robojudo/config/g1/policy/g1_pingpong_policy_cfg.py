@@ -69,6 +69,12 @@ class PingPongPolicyCfg(PolicyCfg):
     inside_step_pref: float | None = None  # m: a plan whose sideways step toward the body (a forehand's to the left) is larger than this is
     # used only when no stroke type at any forward / back step needs less (--inside-step-pref; 0 = off). None: the pingpong package's
     # default (version-1: 0.3 = on since 2026-12-06; version-0 has no such option)
+    far_bounce_restart: bool | None = None  # a ball that bounces on the thrower's half first (thrown like a serve) is started afresh from that
+    # bounce, so its bounce on our half is the one planned for (--far-bounce-restart). None: the pingpong package's default (off; version-1
+    # from 6ed8d68, 2026-12-22, has it). Off, such balls mostly get no plan (12-23 robot runs: 46 of 249 balls, the twin returned 4). On, in
+    # MuJoCo (2026-12-22, model_31000, 256 serve-like balls): returned 1.2 -> 65 %, but the paddle touched the TABLE on 59 % of them (these
+    # balls come through 7-13 cm lower after two bounces; 8 % on ordinary balls, unchanged by this setting). 2026-12-24 (RoboJuDo MuJoCo):
+    # fix8 tripped the 40 deg pelvis-tilt stop twice in 158 serve-like balls with it on (model_31000: none in 256); ordinary balls identical
     aim_correction: str | None = None  # the learned per-ball aim correction json for THIS checkpoint (--aim-correction; pingpong-relative,
     # e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000). None: off. Fitted in MuJoCo only (version-1, 2026-12-08)
     aim_late: str | None = None  # the late aim correction json for THIS checkpoint (--aim-late; pingpong-relative, e.g.

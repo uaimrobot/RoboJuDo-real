@@ -123,6 +123,16 @@ the robot repo's branch `version-1` (written by pingpong-version-1's `scripts/de
 `python -c "from robojudo.environment import UnitreeCppEnv"`. Without torch there: `Actor('model_16000.pt').export_npz('actor.npz')` and
 `--actor-path actor.npz`.
 
+**Balls thrown like a serve** bounce on the thrower's half first. The estimator then counts that bounce as the one on the robot's half,
+and most of these balls get no plan (12-23 robot runs: 46 of 249 balls; the MuJoCo twin returned 4 of them). Throw balls that bounce
+once, on the robot's half. `--far-bounce-restart` (off by default; version-1's pingpong files from 6ed8d68) starts such a ball afresh
+from its first bounce, so they are planned. In MuJoCo (model_31000, 256 serve-like balls seeded from real ones) it raised the returns
+from 1.2 to 65 %, but the paddle touched the table on 59 % of those balls (8 % on ordinary balls, unchanged by the flag). After two
+bounces they come through 7–13 cm lower, and the paddle goes down to the table. With fix8 it also tripped the 40° pelvis-tilt stop
+twice in 158 such balls (2026-12-24, RoboJuDo MuJoCo; model_31000: none in 256). On balls that bounce once it changes nothing (same
+joint targets, ball for ball). It is untested on the robot: watch the table and the tilt, and the run log's `meta.far_bounce_restart`
+records the value used.
+
 **B2. Network.** The control PC on the G1's subnet (192.168.123.x): `NET_IF` in `robojudo/config/g1/g1_pingpong_cfg.py`. Perception may run
 on the control PC (default ports, localhost) or elsewhere (`--send <player host>:7780`).
 
