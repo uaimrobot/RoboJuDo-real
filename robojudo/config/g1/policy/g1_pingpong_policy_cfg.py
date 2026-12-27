@@ -80,6 +80,12 @@ class PingPongPolicyCfg(PolicyCfg):
     # already chosen. A name the library lacks is refused at start. Needs a pingpong package from 2026-12-24 (version-1 dda32ba). MuJoCo
     # (2026-12-24, model_31000, lab-like sensing, the 12-23 real normal throws): [block_fh, fh_drive_p35] returned 75.3 -> 81.6 %, the
     # paddle touching the table 2.5 -> 4.4 %; one of the two alone ~ +1-2 points; standard balls unchanged (91 %)
+    fitted_bounce: bool = False  # the planner's model of the incoming ball's bounce on our half fitted to the real balls (--fitted-bounce):
+    # table restitution 0.92, friction 0.15, no effect of the spin on the flight after the bounce (the spin kept for the paddle hit).
+    # False = off = the simulator's bounce. Needs a pingpong package from 2026-12-27 (version-1 c17d982). Fitted on the 12-23 robot runs (the
+    # ball curved less after the bounce than planned). MuJoCo twin of those runs (live pipeline, normal throws): model_31000 returned
+    # 52.4 -> 62.9 %, fix8 68.6 -> 74.5 %; RoboJuDo MuJoCo, whose ball bounces as the simulator: model_31000 standard / mixed-spin /
+    # heavy-spin balls 93 / 81 / 70 -> 81 / 70 / 58 %
     aim_correction: str | None = None  # the learned per-ball aim correction json for THIS checkpoint (--aim-correction; pingpong-relative,
     # e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000). None: off. Fitted in MuJoCo only (version-1, 2026-12-08)
     aim_late: str | None = None  # the late aim correction json for THIS checkpoint (--aim-late; pingpong-relative, e.g.

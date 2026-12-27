@@ -567,6 +567,10 @@ def main():
     ap.add_argument("--skip-swings", nargs="+", default=None, metavar="NAME", help="swings the planner never chooses: swing names "
                     "(e.g. block_fh) or stroke type names (e.g. forehand = all its tempos) of the checkpoint's library, on top of its own "
                     "exclusions (default: none skipped). A name the library lacks is refused at start")
+    ap.add_argument("--fitted-bounce", action="store_true", default=None, help="the planner's model of the incoming ball's bounce on "
+                    "our half fitted to the real balls of the 12-23 robot runs: table restitution 0.92, friction 0.15, no effect of the "
+                    "spin on the flight after the bounce, the spin kept for the paddle hit (default off: the simulator's bounce). MuJoCo "
+                    "twin of those runs: model_31000 returned 52 -> 63 %%; balls that bounce as the simulator's: 93 -> 81 %%")
     ap.add_argument("--aim-correction", type=str, default=None, help="the learned per-ball aim correction json for THIS checkpoint "
                     "(pingpong-relative, e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000; default: off)")
     ap.add_argument("--aim-late", type=str, default=None, help="the late aim correction json for THIS checkpoint: the aim correction "
@@ -676,6 +680,10 @@ def main():
     if a.skip_swings:
         cfg.policy.skip_swings = list(a.skip_swings)
         logger.warning(f"--skip-swings: the planner never chooses {a.skip_swings}")
+    if a.fitted_bounce:
+        cfg.policy.fitted_bounce = True
+        logger.warning("--fitted-bounce: the planner's ball bounces as the 12-23 robot runs' real balls did (restitution 0.92, friction "
+                       "0.15, no curve from the spin after the bounce); untested on the robot")
     if a.aim_correction:
         cfg.policy.aim_correction = a.aim_correction
     if a.aim_late:
@@ -745,6 +753,7 @@ def main():
                     inside_step_pref=getattr(policy.rt.cfg, "inside_step_pref", None),
                     far_bounce_restart=getattr(policy.rt.cfg, "far_bounce_restart", None),
                     skip_swings=list(getattr(policy.rt, "skipped", ()) or ()) or None,
+                    fitted_bounce=getattr(policy.rt.cfg, "fitted_bounce", None),
                     aim_correction=getattr(policy.rt.cfg, "aim_correction", None),
                     aim_late=getattr(policy.rt.cfg, "aim_late", None),
                     aim_range=getattr(policy.rt.cfg, "aim_range", None),

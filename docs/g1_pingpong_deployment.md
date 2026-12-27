@@ -141,6 +141,16 @@ MuJoCo on the 12-23 robot runs' normal throws (138 real balls, launch fitted fro
 alone gave only +1–2 points. The paddle touched the table more often (2.5 → 4.4 % of balls). On the standard balls nothing changed
 (91 %). It is untested on the robot: watch the table, and the run log's `meta.skip_swings` records the swings skipped.
 
+**The fitted bounce.** `--fitted-bounce` changes the planner's model of the incoming ball's bounce on the robot's half to the one fitted
+to the real balls of the 12-23 robot runs: table restitution 0.945 → 0.92, friction 0.25 → 0.15, and no curve from the spin after the
+bounce. The spin itself is kept, so the paddle hit is still planned with it. Off by default; needs version-1's pingpong files from
+c17d982 (2026-12-27). Why: on those runs the ball curved less after the bounce than the planner predicted. Plans made more than 0.45 s before the
+strike missed the ball's position at the strike by 10–12 cm, 8.5–10 cm with this (values fitted on one policy's runs, tested on the
+other's). Tests: the MuJoCo twin of those runs (the real ball samples through the live planner), normal throws returned, model_31000
+52.4 → 62.9 %, fix8 68.6 → 74.5 %. In plain MuJoCo, where the ball does bounce as the simulator's model, model_31000 returned
+93 → 81 % (standard balls), 81 → 70 % (mixed spin), 70 → 58 % (heavy spin). Which of the two the robot's rally balls follow is only
+known from a robot test: compare blocks with and without it. The run log's `meta.fitted_bounce` records it.
+
 **B2. Network.** The control PC on the G1's subnet (192.168.123.x): `NET_IF` in `robojudo/config/g1/g1_pingpong_cfg.py`. Perception may run
 on the control PC (default ports, localhost) or elsewhere (`--send <player host>:7780`).
 
