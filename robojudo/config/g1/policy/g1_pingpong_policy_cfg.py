@@ -86,6 +86,11 @@ class PingPongPolicyCfg(PolicyCfg):
     # ball curved less after the bounce than planned). MuJoCo twin of those runs (live pipeline, normal throws): model_31000 returned
     # 52.4 -> 62.9 %, fix8 68.6 -> 74.5 %; RoboJuDo MuJoCo, whose ball bounces as the simulator: model_31000 standard / mixed-spin /
     # heavy-spin balls 93 / 81 / 70 -> 81 / 70 / 58 %
+    retime_max: int = 0  # the running swing's strike time follows the re-plans (--retime-max): each re-plan moves it ONE step (20 ms)
+    # toward the plan's, at most this many steps either way per swing. 0 = off = the strike time fixed once the clip runs. Needs a
+    # pingpong package from 2026-12-28 (version-1 2bc7383). MuJoCo twin of the 15:26 + 16:11 robot runs (model_31000, live pipeline,
+    # 105 normal throws): strike-time error left at the strike median 60 -> 0 ms; returned 55 -> 60 (10), with fitted_bounce 66 -> 73
+    # (6), no falls
     aim_correction: str | None = None  # the learned per-ball aim correction json for THIS checkpoint (--aim-correction; pingpong-relative,
     # e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000). None: off. Fitted in MuJoCo only (version-1, 2026-12-08)
     aim_late: str | None = None  # the late aim correction json for THIS checkpoint (--aim-late; pingpong-relative, e.g.

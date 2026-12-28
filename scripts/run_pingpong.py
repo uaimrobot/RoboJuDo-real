@@ -571,6 +571,10 @@ def main():
                     "our half fitted to the real balls of the 12-23 robot runs: table restitution 0.92, friction 0.15, no effect of the "
                     "spin on the flight after the bounce, the spin kept for the paddle hit (default off: the simulator's bounce). MuJoCo "
                     "twin of those runs: model_31000 returned 52 -> 63 %%; balls that bounce as the simulator's: 93 -> 81 %%")
+    ap.add_argument("--retime-max", type=int, default=None, metavar="STEPS", help="the running swing's strike time follows the "
+                    "re-plans: each re-plan moves it one step (20 ms) toward the plan's, at most STEPS steps either way per swing "
+                    "(default 0 = off: the strike time is fixed once the swing clip runs). MuJoCo twin of the 12-23 model_31000 runs: "
+                    "returned 52 -> 57 %% (10), with --fitted-bounce 63 -> 70 %% (6)")
     ap.add_argument("--aim-correction", type=str, default=None, help="the learned per-ball aim correction json for THIS checkpoint "
                     "(pingpong-relative, e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000; default: off)")
     ap.add_argument("--aim-late", type=str, default=None, help="the late aim correction json for THIS checkpoint: the aim correction "
@@ -684,6 +688,13 @@ def main():
         cfg.policy.fitted_bounce = True
         logger.warning("--fitted-bounce: the planner's ball bounces as the 12-23 robot runs' real balls did (restitution 0.92, friction "
                        "0.15, no curve from the spin after the bounce); untested on the robot")
+    if a.retime_max is not None:
+        if a.retime_max < 0:
+            ap.error(f"--retime-max {a.retime_max}: a number of steps >= 0 (0 = off)")
+        cfg.policy.retime_max = a.retime_max
+        if a.retime_max:
+            logger.warning(f"--retime-max {a.retime_max}: the running swing's strike time follows the re-plans, at most "
+                           f"{a.retime_max} steps ({a.retime_max * 20} ms) either way per swing; untested on the robot")
     if a.aim_correction:
         cfg.policy.aim_correction = a.aim_correction
     if a.aim_late:
@@ -754,6 +765,7 @@ def main():
                     far_bounce_restart=getattr(policy.rt.cfg, "far_bounce_restart", None),
                     skip_swings=list(getattr(policy.rt, "skipped", ()) or ()) or None,
                     fitted_bounce=getattr(policy.rt.cfg, "fitted_bounce", None),
+                    retime_max=getattr(policy.rt.cfg, "retime_max", None),
                     aim_correction=getattr(policy.rt.cfg, "aim_correction", None),
                     aim_late=getattr(policy.rt.cfg, "aim_late", None),
                     aim_range=getattr(policy.rt.cfg, "aim_range", None),

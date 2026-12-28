@@ -60,6 +60,10 @@ class PingPongPolicy(Policy):
             if not hasattr(rcfg, "fitted_bounce"):
                 raise ValueError("fitted_bounce is set but this pingpong package has no fitted bounce (older than 2026-12-27): leave it unset")
             rcfg.fitted_bounce = True
+        if c.retime_max:
+            if not hasattr(rcfg, "retime_max"):
+                raise ValueError("retime_max is set but this pingpong package cannot re-time a running swing (older than 2026-12-28): leave it 0")
+            rcfg.retime_max = int(c.retime_max)
         if c.aim_correction:
             if not hasattr(rcfg, "aim_correction"):
                 raise ValueError("aim_correction is set but this pingpong package has no aim correction (older than 2026-12-08): leave it unset")
