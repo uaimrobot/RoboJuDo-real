@@ -158,9 +158,9 @@ step, sooner = the clip skips a frame. At most STEPS steps either way per swing,
 (0); needs version-1's pingpong files from 2bc7383 (2026-12-28). Tested only in the MuJoCo twin of the 12-23 model_31000 robot
 runs (15:26 + 16:11, 105 normal throws, the real ball samples through the live planner): the strike-time error left at the strike fell from a
 median of 60 ms (p90 160 ms) to 0 (p90 20 ms), and returns rose 55 → 60 balls with `--retime-max 10`, 66 → 73 with
-`--fitted-bounce --retime-max 6`, no falls. That gain is small and not proven on its own; the policy was trained with stalls but
-not with skipped frames. Untested on the robot: try `--retime-max 6` in its own blocks. The run log's `meta.retime_max` records the
-value, and each logged plan's `retimed` how far the strike had been moved.
+`--fitted-bounce --retime-max 6`, no falls. That gain is small and not proven on its own. model_31000 was trained with neither
+mid-swing stalls nor skips (only with the wait before the swing starts). Untested on the robot: try `--retime-max 6` in its own
+blocks. The run log's `meta.retime_max` records the value, and each logged plan's `retimed` how far the strike had been moved.
 
 **B2. Network.** The control PC on the G1's subnet (192.168.123.x): `NET_IF` in `robojudo/config/g1/g1_pingpong_cfg.py`. Perception may run
 on the control PC (default ports, localhost) or elsewhere (`--send <player host>:7780`).
