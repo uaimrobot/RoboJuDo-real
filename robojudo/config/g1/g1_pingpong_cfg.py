@@ -10,6 +10,7 @@ g1_pingpong         the player against MuJoCo. The simulated world (PingPongSimW
                     whose raw frames go to the perception program (UDP 7770); its messages come back (UDP 7780). World clock, lockstep.
 g1_pingpong_real    the player on the G1 (unitree_cpp); perception's messages on UDP 7780. Stops: remote A = [SHUTDOWN], Select =
                     [SOFT_STOP], Start = [GUARD_STOP]. NET_IF below.
+g1_pingpong_game    simulation with YOU as the opponent, in a browser: throw balls at the robot. Takes the real robot's command line.
 g1_pingpong_inproc  one process, no perception program (perception runs inside, on the world's raw frames): fast batch runs in sim.
 """
 
@@ -64,4 +65,16 @@ class g1_pingpong_inproc(RlPipelineCfg):
     env: object = G1PingPongMujocoEnvCfg()
     ctrl: list = [PingPongSimWorldCtrlCfg(send_to=None)]
     policy: PingPongPolicyCfg = PingPongPolicyCfg()
+    do_safety_check: bool = False
+
+
+@cfg_registry.register
+class g1_pingpong_game(RlPipelineCfg):
+    """Simulation, you throw the balls from a browser (scripts/pingpong_game.py). The policy settings are g1_pingpong_real's, so that the
+    robot's command plays the same here; the world has the lab's ball noise and dropouts. One process: perception inside, planner inline."""
+
+    robot: str = "g1"
+    env: object = G1PingPongMujocoEnvCfg()
+    ctrl: list = [PingPongSimWorldCtrlCfg(send_to=None, sensing="lab", far_drop=0.12, n_shots=1)]
+    policy: PingPongPolicyCfg = PingPongPolicyCfg(noise=0.007, record_shots=True)
     do_safety_check: bool = False

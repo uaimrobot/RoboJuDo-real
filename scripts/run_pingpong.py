@@ -5,6 +5,7 @@ Dual deployment: two programs, the same in simulation and on the robot (see docs
     1. perception (pingpong folder):  python scripts/deploy/run_perception.py run --calibrate-first
     2. this player (RoboJuDo):        python scripts/run_pingpong.py -c g1_pingpong [--window --realtime]   # simulation: serves without end
                                       python scripts/run_pingpong.py -c g1_pingpong_real [--dry-run]        # the robot
+    a game in simulation, you throw the balls in a browser: the robot's command with  -c g1_pingpong_game  (scripts/pingpong_game.py)
     the policy alone, you as the planner:  add --manual, and type swings in the pingpong folder's scripts/deploy/planner_console.py
 
 Either may start first. The player waits (--wait-perception s) for perception to report the pelvis before anything moves: in simulation the
@@ -46,6 +47,12 @@ import sys as _sys
 
 if "--window" in _sys.argv and os.environ.get("MUJOCO_GL") in ("egl", "osmesa"):
     os.environ.pop("MUJOCO_GL")  # an off-screen GL backend and a window do not mix: the viewer opens its own (GLFW) context
+
+if any("g1_pingpong_game" in _a for _a in _sys.argv[1:]):  # (before robojudo loads: the game's pingpong package)
+    os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
+    from pingpong_game import use_game_root
+
+    print(f"[game] planner and deploy code: {use_game_root()}", flush=True)
 
 import argparse
 import json
@@ -512,6 +519,9 @@ def main():
                     ".npz = per-step timing. A name or relative path goes into this workspace's logs/pingpong/ (the robot) or logs/pingpong-sim/ (simulation); "
                     "--log alone: <shots|shadow|manual>_<date>_<time>.json there. Either one also holds what this program printed "
                     "(`terminal`: [time.perf_counter, line], the end-of-run tables included)")
+    ap.add_argument("--game-port", type=int, default=8770, help="g1_pingpong_game: the page's port (http://localhost:8770)")
+    ap.add_argument("--game-host", type=str, default="127.0.0.1", help="g1_pingpong_game: the interface the page is served on (0.0.0.0: the "
+                    "whole network, without a login)")
     ap.add_argument("--wait-perception", type=float, default=300.0, help="s to wait for the perception program before giving up")
     ap.add_argument("--perception-port", type=int, default=None, help="UDP port perception's messages come to (7780)")
     ap.add_argument("--raw-to", type=str, default=None, help="sim: host:port the simulated cameras send raw frames to (127.0.0.1:7770)")
@@ -615,6 +625,19 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = ConfigManager(config_name=a.config).get_cfg()
     sim = bool(cfg.env.is_sim)
+    game = None
+    is_game = a.config == "g1_pingpong_game"
+    if is_game:
+        for k in ("balls", "env_idx", "n_shots", "random", "script_plans", "manual", "raw_to", "dry_run"):
+            if getattr(a, k) not in (None, False):
+                ap.error(f"--{k.replace('_', '-')} does not go with g1_pingpong_game: you throw the balls")
+        if a.log and a.log.endswith(".npz"):
+            ap.error("--log: g1_pingpong_game writes a .json only")
+        a.window = False  # (the browser is the window)
+        if a.joint_correction and not a.joint_reading_error:
+            a.joint_reading_error = list(a.joint_correction)
+            logger.warning(f"[game] --joint-correction {' '.join(a.joint_correction)}: the simulated sensor reads wrong by as much, as on the "
+                           "real robot, so the correction makes it right (--joint-reading-error sets another error; JOINT=0: none)")
     if a.log is not None:
         a.log = log_path(a.log, "manual" if a.manual is not None else "shadow" if a.script_plans else "shots", sim)
         logger.info(f"--log: the record will be written to {a.log} (at a stop, and when the program ends)")
@@ -793,7 +816,7 @@ def main():
                     pelvis_check=height.report() if height is not None else None, pose_body=pose_body,
                     torso_q_age=getattr(cfg.policy, "torso_q_age", None) if pose_body == "torso" else None,
                     pelvis_gate=dict(refused=gate.n_refused_total, forced=gate.n_forced) if gate is not None else None, **runs)
-        return dict(meta=meta, results=list(env.results) if sim else [], shots=list(policy.rt.shots),
+        return dict(meta=meta, results=list(env.results) if sim else [], shots=game.all_shots() if game is not None else list(policy.rt.shots),
                     terminal=dict(clock="time.perf_counter", lines=terminal, left_out=term.n_left_out if term is not None else 0))
 
     run_log = RunLog(a.log, build_log) if a.log else None
@@ -816,6 +839,16 @@ def main():
     if sim:
         env.reset_to_ready(float(lib.ready_root_z[0]) + 0.016, lib.ready_root_quat[0], jmap.to_motor(lib.ready_q[0]),
                            xy=a.start_offset[:2], yaw_deg=a.start_offset[2])
+    if is_game:
+        from pingpong_game import Game, play
+
+        game = Game(pipeline, cfg, sys.argv[1:], a.max_tilt_deg, a.start_offset)
+        try:
+            play(game, a.game_host, a.game_port)
+        except KeyboardInterrupt:
+            pass
+        leave("the game was ended")
+        return 0
     if perc is not None:  # dual deployment: nothing moves before perception reports the pelvis
         print("\n=== waiting for the perception program (it may start after this one). In the pingpong folder:\n"
               "    python scripts/deploy/run_perception.py run --calibrate-first" + ("" if sim else "      (or: run, with a calibration file)")

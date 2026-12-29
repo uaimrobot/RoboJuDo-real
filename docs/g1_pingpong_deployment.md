@@ -60,6 +60,12 @@ but returned 90.6 vs 94.5 % nominal and 67.2 vs 68.8 % with 20 ms motor delay + 
 **A4. Fast batch runs** (one process, perception inside, planner inline): `python scripts/run_pingpong.py -c g1_pingpong_inproc --n-shots 64
 --compute-scale 0`. Same play; use it for statistics.
 
+**A5. The game: you throw the balls.** The real robot's command with `-c g1_pingpong_game` instead of `-c g1_pingpong_real`, then open
+http://localhost:8770 (`--game-port`): stand at your end of the table, point, click. Same policy settings and flags as on the robot; the
+world has the lab's ball noise and dropouts. `--joint-correction` also makes the simulated sensor read wrong by as much (as on the robot).
+Every throw is saved in `logs/pingpong-game/`, `--log` writes the usual shot record to `logs/pingpong-sim/`. Needs the humanoid-pingpong
+and pingpong-version-1 folders side by side (it puts them together itself; no `PINGPONG_ROOT` needed).
+
 ## B. The real robot
 
 Nothing changes in the player but `-c g1_pingpong_real`; nothing changes in perception at all. What is new is what feeds them.
