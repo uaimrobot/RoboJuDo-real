@@ -56,6 +56,11 @@ class PingPongPolicy(Policy):
             if not hasattr(rcfg, "skip_swings"):
                 raise ValueError("skip_swings is set but this pingpong package cannot skip swings (older than 2026-12-24): leave it empty")
             rcfg.skip_swings = tuple(str(x) for x in c.skip_swings)
+        if c.last_resort_swings:
+            if not hasattr(rcfg, "last_resort_swings"):
+                raise ValueError("last_resort_swings is set but this pingpong package has no last-resort swings (older than 2026-12-29): "
+                                 "leave it empty")
+            rcfg.last_resort_swings = tuple(str(x) for x in c.last_resort_swings)
         if c.fitted_bounce:
             if not hasattr(rcfg, "fitted_bounce"):
                 raise ValueError("fitted_bounce is set but this pingpong package has no fitted bounce (older than 2026-12-27): leave it unset")

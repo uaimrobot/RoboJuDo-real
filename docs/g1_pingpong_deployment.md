@@ -141,6 +141,20 @@ MuJoCo on the 12-23 robot runs' normal throws (138 real balls, launch fitted fro
 alone gave only +1–2 points. The paddle touched the table more often (2.5 → 4.4 % of balls). On the standard balls nothing changed
 (91 %). It is untested on the robot: watch the table, and the run log's `meta.skip_swings` records the swings skipped.
 
+**Last-resort swings.** `--last-resort-swings TYPE ...` makes the planner try those stroke types only when no other type can play the
+ball: stroke type names (e.g. `forehand` = all its tempos) of the checkpoint's library, added after the checkpoint's own fallback types.
+Unlike `--skip-swings`, those swings stay for the balls nothing else can play. A swing name or a name the library lacks stops the
+program at start. Off by default; needs version-1's pingpong files from
+f5824a8 (2026-12-29). Why: in the 12-23 robot runs model_31000's
+`forehand` broke down when the real plans kept moving (MuJoCo twin of those runs: 49 % of its 35 balls returned, 92 % with steady
+plans), while fix8 played such balls with `yt_fh_high`. For model_31000, `--last-resort-swings forehand fh_push_p5 fh_push_p9
+fh_drive_p35` was tested in the MuJoCo twin of the 15:26 + 16:11 runs (105 normal throws, the real ball samples through the live
+planner): returned 55 → 66 balls (`--skip-swings block_fh fh_drive_p35`: 59), and 73 → 76 with `--fitted-bounce --retime-max 6`
+(fix8 with those: 79). In RoboJuDo MuJoCo on the 16:11 real throw paths (lab-like sensing, with `--fitted-bounce --retime-max 6`):
+67.8 → 72.5 %, the paddle touching the table 3.9 → 3.1 % of balls; on the standard balls 79.2 → 76.8 % (re-running one setting moves
+these by 2–3 points). Keep all four: without `fh_drive_p35` the balls went to it instead (65.5 %, table contact 7.8 %). Untested on the
+robot; the run log's `meta.last_resort_swings` records the list.
+
 **The fitted bounce.** `--fitted-bounce` changes the planner's model of the incoming ball's bounce on the robot's half to the one fitted
 to the real balls of the 12-23 robot runs: table restitution 0.945 → 0.92, friction 0.25 → 0.15, and no curve from the spin after the
 bounce. The spin itself is kept, so the paddle hit is still planned with it. Off by default; needs version-1's pingpong files from

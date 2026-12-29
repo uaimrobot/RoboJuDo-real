@@ -80,6 +80,12 @@ class PingPongPolicyCfg(PolicyCfg):
     # already chosen. A name the library lacks is refused at start. Needs a pingpong package from 2026-12-24 (version-1 dda32ba). MuJoCo
     # (2026-12-24, model_31000, lab-like sensing, the 12-23 real normal throws): [block_fh, fh_drive_p35] returned 75.3 -> 81.6 %, the
     # paddle touching the table 2.5 -> 4.4 %; one of the two alone ~ +1-2 points; standard balls unchanged (91 %)
+    last_resort_swings: list[str] = []  # stroke types the planner tries only when no other type can play the ball (--last-resort-swings):
+    # stroke type names (e.g. forehand = all its tempos) of the checkpoint's library, after the checkpoint's own fallback types. [] = off.
+    # Unlike skip_swings, those swings stay for the balls no other type can play. A swing name or a name the library lacks is refused at
+    # start. Needs a pingpong package from 2026-12-29 (version-1 f5824a8). For model_31000 [forehand, fh_push_p5, fh_push_p9, fh_drive_p35]: MuJoCo
+    # twin of the 15:26 + 16:11 robot runs (105 normal throws) returned 55 -> 66 (skip_swings [block_fh, fh_drive_p35]: 59), with
+    # fitted_bounce + retime_max 6 73 -> 76; RoboJuDo MuJoCo, the 16:11 real throw paths: 67.8 -> 72.5 %, table contact 3.9 -> 3.1 %
     fitted_bounce: bool = False  # the planner's model of the incoming ball's bounce on our half fitted to the real balls (--fitted-bounce):
     # table restitution 0.92, friction 0.15, no effect of the spin on the flight after the bounce (the spin kept for the paddle hit).
     # False = off = the simulator's bounce. Needs a pingpong package from 2026-12-27 (version-1 c17d982). Fitted on the 12-23 robot runs (the

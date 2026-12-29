@@ -567,6 +567,9 @@ def main():
     ap.add_argument("--skip-swings", nargs="+", default=None, metavar="NAME", help="swings the planner never chooses: swing names "
                     "(e.g. block_fh) or stroke type names (e.g. forehand = all its tempos) of the checkpoint's library, on top of its own "
                     "exclusions (default: none skipped). A name the library lacks is refused at start")
+    ap.add_argument("--last-resort-swings", nargs="+", default=None, metavar="TYPE", help="stroke types the planner tries only when "
+                    "no other type can play the ball: stroke type names (e.g. forehand = all its tempos) of the checkpoint's library, "
+                    "after its own fallback types (default: none). A swing name or a name the library lacks is refused at start")
     ap.add_argument("--fitted-bounce", action="store_true", default=None, help="the planner's model of the incoming ball's bounce on "
                     "our half fitted to the real balls of the 12-23 robot runs: table restitution 0.92, friction 0.15, no effect of the "
                     "spin on the flight after the bounce, the spin kept for the paddle hit (default off: the simulator's bounce). MuJoCo "
@@ -684,6 +687,10 @@ def main():
     if a.skip_swings:
         cfg.policy.skip_swings = list(a.skip_swings)
         logger.warning(f"--skip-swings: the planner never chooses {a.skip_swings}")
+    if a.last_resort_swings:
+        cfg.policy.last_resort_swings = list(a.last_resort_swings)
+        logger.warning(f"--last-resort-swings: the planner tries {a.last_resort_swings} only when no other stroke type can play the "
+                       "ball; untested on the robot")
     if a.fitted_bounce:
         cfg.policy.fitted_bounce = True
         logger.warning("--fitted-bounce: the planner's ball bounces as the 12-23 robot runs' real balls did (restitution 0.92, friction "
@@ -764,6 +771,7 @@ def main():
                     inside_step_pref=getattr(policy.rt.cfg, "inside_step_pref", None),
                     far_bounce_restart=getattr(policy.rt.cfg, "far_bounce_restart", None),
                     skip_swings=list(getattr(policy.rt, "skipped", ()) or ()) or None,
+                    last_resort_swings=list(getattr(policy.rt, "last_resort", ()) or ()) or None,
                     fitted_bounce=getattr(policy.rt.cfg, "fitted_bounce", None),
                     retime_max=getattr(policy.rt.cfg, "retime_max", None),
                     aim_correction=getattr(policy.rt.cfg, "aim_correction", None),
