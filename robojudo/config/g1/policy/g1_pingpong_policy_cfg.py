@@ -97,6 +97,11 @@ class PingPongPolicyCfg(PolicyCfg):
     # pingpong package from 2026-12-28 (version-1 2bc7383). MuJoCo twin of the 15:26 + 16:11 robot runs (model_31000, live pipeline,
     # 105 normal throws): strike-time error left at the strike median 60 -> 0 ms; returned 55 -> 60 (10), with fitted_bounce 66 -> 73
     # (6), no falls
+    swing_lead_ms: float = 0.0  # the swing's strike comes this many ms BEFORE the plan's (--swing-lead-ms), at the plan's racket
+    # target, and the planner judges a swing on time with the same lead: for an arm that runs late. 0 = off; 0 .. 100. Needs a
+    # pingpong package with the swing lead (version-1 e08a17d, 2026-12-29). 2026-12-29 robot_1: the joints put the paddle at its planned point
+    # ~30 ms after the plan's strike time (F settings: 22 ms) vs 3-6 ms in MuJoCo; in a simulator, whose arm is on time, it makes the
+    # swing early
     aim_correction: str | None = None  # the learned per-ball aim correction json for THIS checkpoint (--aim-correction; pingpong-relative,
     # e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000). None: off. Fitted in MuJoCo only (version-1, 2026-12-08)
     aim_late: str | None = None  # the late aim correction json for THIS checkpoint (--aim-late; pingpong-relative, e.g.

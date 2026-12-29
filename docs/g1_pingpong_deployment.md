@@ -176,6 +176,20 @@ median of 60 ms (p90 160 ms) to 0 (p90 20 ms), and returns rose 55 → 60 balls 
 mid-swing stalls nor skips (only with the wait before the swing starts). Untested on the robot: try `--retime-max 6` in its own
 blocks. The run log's `meta.retime_max` records the value, and each logged plan's `retimed` how far the strike had been moved.
 
+**Starting the swing earlier.** `--swing-lead-ms MS` makes the swing strike MS milliseconds before the plan's strike time, at the
+plan's own target point, and the planner uses the same lead when it judges whether a swing can still start on time. It is for an arm
+that runs late. On 2026-12-29 robot_1's joints put the paddle a median 140 mm off its planned point at the plan's strike time: 30 ms
+late along the swing (F settings: 22 ms) and 99 mm sideways, against 62-71 mm and 3-6 ms in MuJoCo with the same settings on the same
+throws. 26 of the 29 misses were the paddle's placement, not the ball's prediction (3-4 cm). The lead fixes only the late part, not
+the sideways part. Off by default (0), 0 to 100 ms; 20 (one policy step) is the clean value, others round the strike to the 20 ms
+steps and slide the target for the rest. Needs version-1's pingpong files from e08a17d (2026-12-29). In RoboJuDo MuJoCo (F
+settings, lab-like sensing; 3 x 128 standard balls / the 23 real throws x 3 seeds): the paddle comes about the lead earlier. With the
+simulator's on-time arm, a 20 ms lead left returns at 70.6 -> 70.8 % / 75.8 -> 68.2 % (the drop is not significant, +2 -7). With every
+target sent 40 ms late (`--action-delay-ms 40`: paddle +11 / +28 ms late, returns 48.0 / 48.4 %), a 20 ms lead gave 51.3 / 56.1 %
+(ball for ball +33 -24 / +11 -5, not significant) and 40 ms overshot (50.6 / 40.9 %). So it is a small gain at best and not proven.
+Untested on the robot: try `--swing-lead-ms 20` against F in alternating blocks, and check that the paddle's lateness (each step's
+`face_x/y/z` against the plan's `p_face` at `t_strike`) falls from about +22 ms toward 0. The run log's `meta.swing_lead_ms` records it.
+
 **B2. Network.** The control PC on the G1's subnet (192.168.123.x): `NET_IF` in `robojudo/config/g1/g1_pingpong_cfg.py`. Perception may run
 on the control PC (default ports, localhost) or elsewhere (`--send <player host>:7780`).
 

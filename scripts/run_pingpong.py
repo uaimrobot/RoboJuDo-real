@@ -578,6 +578,10 @@ def main():
                     "re-plans: each re-plan moves it one step (20 ms) toward the plan's, at most STEPS steps either way per swing "
                     "(default 0 = off: the strike time is fixed once the swing clip runs). MuJoCo twin of the 12-23 model_31000 runs: "
                     "returned 52 -> 57 %% (10), with --fitted-bounce 63 -> 70 %% (6)")
+    ap.add_argument("--swing-lead-ms", type=float, default=None, metavar="MS", help="the swing's strike comes MS milliseconds before "
+                    "the plan's, at the plan's racket target, and the planner judges a swing on time with the same lead: for an arm "
+                    "that runs late (default 0 = off; 0-100). 2026-12-29 robot_1: the paddle reached its planned point ~30 ms late "
+                    "(F settings: 22 ms) vs 3-6 ms in MuJoCo; in the simulator it makes the swing early")
     ap.add_argument("--aim-correction", type=str, default=None, help="the learned per-ball aim correction json for THIS checkpoint "
                     "(pingpong-relative, e.g. data/aim_calib/aim_mlp_s5L_31000.json for s5_land model_31000; default: off)")
     ap.add_argument("--aim-late", type=str, default=None, help="the late aim correction json for THIS checkpoint: the aim correction "
@@ -702,6 +706,13 @@ def main():
         if a.retime_max:
             logger.warning(f"--retime-max {a.retime_max}: the running swing's strike time follows the re-plans, at most "
                            f"{a.retime_max} steps ({a.retime_max * 20} ms) either way per swing; untested on the robot")
+    if a.swing_lead_ms is not None:
+        if not 0.0 <= a.swing_lead_ms <= 100.0:
+            ap.error(f"--swing-lead-ms {a.swing_lead_ms:g}: milliseconds from 0 to 100 (0 = off)")
+        cfg.policy.swing_lead_ms = a.swing_lead_ms
+        if a.swing_lead_ms:
+            logger.warning(f"--swing-lead-ms {a.swing_lead_ms:g}: the swing strikes {a.swing_lead_ms:g} ms before the plan's strike time "
+                           "(for an arm that runs late); untested on the robot, in the simulator it makes the swing early")
     if a.aim_correction:
         cfg.policy.aim_correction = a.aim_correction
     if a.aim_late:
@@ -774,6 +785,7 @@ def main():
                     last_resort_swings=list(getattr(policy.rt, "last_resort", ()) or ()) or None,
                     fitted_bounce=getattr(policy.rt.cfg, "fitted_bounce", None),
                     retime_max=getattr(policy.rt.cfg, "retime_max", None),
+                    swing_lead_ms=None if getattr(policy.rt.cfg, "swing_lead", None) is None else round(1000.0 * policy.rt.cfg.swing_lead, 3),
                     aim_correction=getattr(policy.rt.cfg, "aim_correction", None),
                     aim_late=getattr(policy.rt.cfg, "aim_late", None),
                     aim_range=getattr(policy.rt.cfg, "aim_range", None),
