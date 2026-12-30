@@ -13,6 +13,19 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; c
 .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
 #controls { top: 12px; right: 12px; width: 250px; max-height: calc(100% - 24px); scrollbar-width: thin; overflow-y: auto; }
 #card { left: 12px; top: 12px; width: 300px; }
+#eyes { left: 12px; bottom: 12px; width: 300px; }
+#eyes p { margin: 8px 0 0; font-size: 12px; line-height: 1.5; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 4px; } .grid button { padding: 5px 2px; font-size: 13px; }
+@media (max-height: 700px) { #eyes p { display: none; } }
+.check { cursor: pointer; } .check input { accent-color: var(--accent); vertical-align: -2px; }
+#noise { top: 12px; right: 274px; width: 330px; max-height: calc(100% - 24px); overflow-y: auto; scrollbar-width: thin; z-index: 2; }
+#noise details { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; } #noise summary { cursor: pointer; font-weight: 600; }
+#noise summary span { font-weight: 400; color: var(--accent); font-size: 12px; margin-left: 6px; }
+.set { display: grid; grid-template-columns: 1fr 88px; gap: 0 10px; margin-top: 7px; font-size: 13px; } .set b { font-weight: 400; } .set output { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.set.on b, .set.on output { color: var(--accent); } .set small { grid-column: 1 / 3; color: var(--dim); font-size: 11.5px; line-height: 1.35; margin-top: 2px; }
+#noise header { display: flex; justify-content: space-between; align-items: center; } #noise h2 { margin: 0; font-size: 17px; }
+#drew { margin: 6px 0; font-size: 12px; } #drew summary { cursor: pointer; color: var(--dim); } #drew table { width: 100%; }
+@media (max-width: 1000px) { #noise { right: 12px; } }
 #aim { left: 50%; bottom: 14px; transform: translateX(-50%); text-align: center; pointer-events: none; padding: 8px 16px; min-width: 330px; }
 #replaybar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; width: min(560px, 90%); }
 #replaybar input { flex: 1; }
@@ -38,8 +51,8 @@ button:disabled { opacity: .45; cursor: default; }
 #bar { height: 6px; background: #333a43; border-radius: 3px; margin-top: 6px; overflow: hidden; } #bar i { display: block; height: 100%; width: 0; background: var(--accent); }
 kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 #keys p:last-child { margin: 0; }
-#keys { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 12.5px; }
-label { margin-top: 8px; }
+#keys { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 7px; font-size: 12px; }
+label { margin-top: 5px; }
 #run { margin: 10px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 #legend { flex-basis: 100%; text-align: center; }
 .key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; }
@@ -52,6 +65,7 @@ label { margin-top: 8px; }
   <h2 id="title">Loading the robot…</h2>
   <p id="text" class="dim"></p>
   <table id="nums" hidden></table>
+  <details id="drew" hidden><summary>Random in this throw</summary><table></table></details>
   <p id="score"></p>
   <div class="row"><button id="again" disabled>Same ball</button><button id="replay" disabled>Replay</button></div>
   <p id="run" class="dim"></p>
@@ -60,18 +74,37 @@ label { margin-top: 8px; }
 <section id="controls" class="panel">
   <div class="seg" id="kind"><button data-v="throw" aria-pressed="true">Throw</button><button data-v="serve" aria-pressed="false">Serve</button></div>
   <label>Speed <output id="o-speed"></output><input type="range" id="speed" min="2" max="9" step="0.1"></label>
-  <label>Release height <output id="o-z"></output><input type="range" id="z" min="0.9" max="2.2" step="0.01"></label>
-  <label>Left / right <output id="o-y"></output><input type="range" id="y" min="-1" max="1" step="0.01"></label>
+  <label>Start: height <output id="o-z"></output><input type="range" id="z" min="0.8" max="2.5" step="0.01"></label>
+  <label>Start: left / right <output id="o-y"></output><input type="range" id="y" min="-1.5" max="1.5" step="0.01"></label>
+  <label>Start: depth <output id="o-x"></output><input type="range" id="x" min="2" max="4.5" step="0.01"></label>
   <label>Backspin / topspin <output id="o-top"></output><input type="range" id="top" min="-20" max="20" step="1"></label>
   <label>Curve left / right <output id="o-side"></output><input type="range" id="side" min="-20" max="20" step="1"></label>
   <label>Path</label><div class="seg" id="arc"><button data-v="low" aria-pressed="true">Direct</button><button data-v="high" aria-pressed="false">Lob</button></div>
-  <label>View</label><div class="seg" id="view"><button data-v="me" aria-pressed="true">My eyes</button><button data-v="side" aria-pressed="false">Side</button><button data-v="robot" aria-pressed="false">Robot</button></div>
-  <div class="row"><button id="reset">Reset robot</button></div>
+  <label>Real-life noise</label><div class="seg"><button id="noisebtn" disabled title="Needs the newest game: end it (Ctrl-C) and start it again" aria-expanded="false" aria-controls="noise">Standard…</button></div>
+  <label>Reset</label><div class="seg"><button id="ballhome">Ball</button><button id="reset">Robot</button></div>
   <div id="keys" class="dim">
-    <p>Point at the table where the ball should land first.</p>
-    <p><b>Click</b>: throw at the set speed.<br><b>Hold, then release</b>: charge the speed.</p>
-    <p><kbd>A</kbd> <kbd>D</kbd> move, <kbd>W</kbd> <kbd>S</kbd> height<br><kbd>R</kbd> same ball, <kbd>P</kbd> replay<br><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> views, wheel: speed</p>
+    <p><b>Table</b>: click to throw, hold to charge<br><b>Ball</b>: drag to move its start</p>
+    <p><kbd>R</kbd> same ball, <kbd>P</kbd> replay<br><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> views</p>
   </div>
+</section>
+
+<section id="eyes" class="panel">
+  <div class="seg" id="view"><button data-v="me">My eyes</button><button data-v="side">Side</button><button data-v="robot">Robot</button></div>
+  <label>Stand at</label>
+  <div class="grid" id="spots"><button data-s="start">Start</button><button data-s="left">Left</button><button data-s="right">Right</button><button data-s="net">Net</button><button data-s="close">Close</button><button data-s="low">Low</button><button data-s="above">Above</button><button data-s="mine" disabled>My spot</button></div>
+  <div class="row"><button id="save">Save my spot</button><button id="home">Reset view</button></div>
+  <label class="check"><input type="checkbox" id="follow"> Keep looking at the robot</label>
+  <p class="dim"><b>Drag</b> beside the table: look around<br><b>Shift</b> + drag: slide &nbsp; <b>Wheel</b>: closer, farther<br><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk, <kbd>Q</kbd><kbd>E</kbd> down, up, <kbd>Shift</kbd> faster</p>
+</section>
+
+<section id="noise" class="panel" aria-label="Real-life noise" hidden>
+  <header><h2>Real-life noise</h2><button id="noiseclose">Close</button></header>
+  <div class="seg" id="presets"><button data-p="off">Off</button><button data-p="standard">Standard</button><button data-p="real">Real</button><button data-p="hard">Hard</button><button data-p="mine" disabled>Mine</button></div>
+  <p class="dim" id="about" style="margin-top:8px"></p>
+  <label class="check"><input type="checkbox" id="seen" checked> Show where the cameras see the ball</label>
+  <label class="check"><input type="checkbox" id="luck"> "Same ball" with the same luck</label>
+  <div class="row"><button id="mine">Save as mine</button></div>
+  <div id="sets"></div>
 </section>
 
 <section id="aim" class="panel"><span id="aimtext"></span><div id="bar"><i></i></div></section>

@@ -61,8 +61,19 @@ but returned 90.6 vs 94.5 % nominal and 67.2 vs 68.8 % with 20 ms motor delay + 
 --compute-scale 0`. Same play; use it for statistics.
 
 **A5. The game: you throw the balls.** The real robot's command with `-c g1_pingpong_game` instead of `-c g1_pingpong_real`, then open
-http://localhost:8770 (`--game-port`): stand at your end of the table, point, click. Same policy settings and flags as on the robot; the
+http://localhost:8770 (`--game-port`): stand at your end of the table, point, click. Drag the ball to
+move its start, drag beside the table to look around, W A S D Q E, the wheel and
+Shift + drag to move, or pick a spot to stand at. Same policy settings and flags as on the robot; the
 world has the lab's ball noise and dropouts. `--joint-correction` also makes the simulated sensor read wrong by as much (as on the robot).
+**Real-life noise** (`scripts/pingpong_noise.py`; the button on the page, live, or `--noise` at the start): 35 settings - ball, table and
+paddle bounce and friction, the paddle's mount, ball tracking (jitter, scatter, disappearing), camera delay and lag spikes, joint friction,
+motor / sensor / planner delay, program freezes - most with a random part (±) drawn anew for every throw. Presets: `off`, `standard` (default,
+the game as before), `real`, `hard`; `--noise real paddle_e=0.7:0.05` changes one. The policy and the planner are not told. `real` uses the lab's
+measured numbers where there are any (the settings' tips say which); its 35 ms motor delay is FITTED: it stands for the real arm's lateness in full
+swings, whose cause is unknown. Check (2026-12-30, model_31000, 92 of the robot's
+real throws, one run each): returned off 86 %, standard 82 %, real 26 %, hard 15 %; with `real` the paddle is 114 mm off and 26 ms late (median; the robot on
+12-29: about 23 % returned, 135-140 mm, 30 ms). Each saved throw
+has its seed, its numbers and the `--noise` words that repeat the settings.
 Every throw is saved in `logs/pingpong-game/`, `--log` writes the usual shot record to `logs/pingpong-sim/`. Needs the humanoid-pingpong
 and pingpong-version-1 folders side by side (it puts them together itself; no `PINGPONG_ROOT` needed).
 

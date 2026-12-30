@@ -522,6 +522,9 @@ def main():
     ap.add_argument("--game-port", type=int, default=8770, help="g1_pingpong_game: the page's port (http://localhost:8770)")
     ap.add_argument("--game-host", type=str, default="127.0.0.1", help="g1_pingpong_game: the interface the page is served on (0.0.0.0: the "
                     "whole network, without a login)")
+    ap.add_argument("--noise", nargs="+", default=None, metavar="PRESET | KEY=VALUE[:SPREAD]", help="g1_pingpong_game: the world's real-life "
+                    "noise at the start: off, standard (default), real (as measured in the lab) or hard, and / or single settings with a "
+                    "random spread per throw, e.g. --noise real paddle_e=0.7:0.05 (scripts/pingpong_noise.py lists them; the page changes them live)")
     ap.add_argument("--wait-perception", type=float, default=300.0, help="s to wait for the perception program before giving up")
     ap.add_argument("--perception-port", type=int, default=None, help="UDP port perception's messages come to (7780)")
     ap.add_argument("--raw-to", type=str, default=None, help="sim: host:port the simulated cameras send raw frames to (127.0.0.1:7770)")
@@ -631,6 +634,12 @@ def main():
         for k in ("balls", "env_idx", "n_shots", "random", "script_plans", "manual", "raw_to", "dry_run"):
             if getattr(a, k) not in (None, False):
                 ap.error(f"--{k.replace('_', '-')} does not go with g1_pingpong_game: you throw the balls")
+        from pingpong_noise import parse
+
+        try:
+            parse(a.noise)
+        except ValueError as e:
+            ap.error(f"--noise: {e}")
         if a.log and a.log.endswith(".npz"):
             ap.error("--log: g1_pingpong_game writes a .json only")
         a.window = False  # (the browser is the window)
@@ -638,6 +647,8 @@ def main():
             a.joint_reading_error = list(a.joint_correction)
             logger.warning(f"[game] --joint-correction {' '.join(a.joint_correction)}: the simulated sensor reads wrong by as much, as on the "
                            "real robot, so the correction makes it right (--joint-reading-error sets another error; JOINT=0: none)")
+    elif a.noise:
+        ap.error("--noise goes with -c g1_pingpong_game only")
     if a.log is not None:
         a.log = log_path(a.log, "manual" if a.manual is not None else "shadow" if a.script_plans else "shots", sim)
         logger.info(f"--log: the record will be written to {a.log} (at a stop, and when the program ends)")
@@ -842,7 +853,7 @@ def main():
     if is_game:
         from pingpong_game import Game, play
 
-        game = Game(pipeline, cfg, sys.argv[1:], a.max_tilt_deg, a.start_offset)
+        game = Game(pipeline, cfg, sys.argv[1:], a.max_tilt_deg, a.start_offset, a.noise or ())
         try:
             play(game, a.game_host, a.game_port)
         except KeyboardInterrupt:

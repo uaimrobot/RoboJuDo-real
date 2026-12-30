@@ -2,21 +2,32 @@
 import { Renderer, v3 } from "./gl.js";
 import { Kinematics } from "./fk.js";
 import { Ball } from "./ball.js";
+import { NoisePanel } from "./noise.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("c"), ONE = [1, 0, 0, 0];
 const ORANGE = [1, 0.55, 0.15, 1], GREEN = [0.35, 0.85, 0.55], RED = [1, 0.42, 0.36], BLUE = [0.45, 0.7, 1];
 
-const P = { kind: "throw", arc: "low", view: "me", speed: 4.8, z: 1.66, y: -0.23, top: 0, side: 0 };  // speed, height, y: like the real throws
+const P = { kind: "throw", arc: "low", view: "me", speed: 4.8, x: 3.1, y: -0.23, z: 1.66, top: 0, side: 0 };  // speed, height, y: like the real throws
 const LOOK = [["table_top", [0.1, 0.27, 0.45, 1]], ["table_edge", [0.92, 0.94, 0.96, 1]], ["table_side", [0.92, 0.94, 0.96, 1]], ["table_centre", [0.92, 0.94, 0.96, 1]],
   ["table_net", [0.75, 0.8, 0.85, 0.35]], ["table_net_top", [0.95, 0.96, 0.97, 1]]];  // geom names that start so, in this colour
-const RELEASE_X = { throw: 3.1, serve: 3.3 };
-let model, kin, gl, ball, meshes = {};
+const START = { throw: { x: 3.1, y: -0.23, z: 1.66, speed: 4.8 }, serve: { x: 3.3, y: -0.23, z: 1.2, speed: 5.2 } };
+// Each view: where the eyes are, and where they look (yaw 0 = along +x, pitch up; rad). Yours to turn and to walk.
+const from = (eye, at, fov) => { const d = v3.norm(v3.sub(at, eye)); return { eye, yaw: Math.atan2(d[1], d[0]), pitch: Math.asin(d[2]), fov }; };
+const VIEWS = () => ({ me: from([3.95, -0.51, 1.72], [0.7, -0.07, 0.9], 0.85), side: from([2.1, -4.6, 1.9], [2.0, 0, 0.8], 0.72), robot: from([-1.9, 0.75, 2.0], [1.7, 0, 0.8], 0.8) });
+let views = VIEWS();
+const ROBOT = [0, 0, 1];  // about its chest at home
+// Places to stand in the "my eyes" view (left / right as you face the robot).
+const SPOTS = { start: () => VIEWS().me, left: () => from([3.1, -2.1, 1.7], [0.5, 0, 0.9], 0.85), right: () => from([3.1, 2.1, 1.7], [0.5, 0, 0.9], 0.85),
+  net: () => from([1.82, -1.9, 1.5], [0.4, 0, 0.95], 0.85), close: () => from([1.5, -0.9, 1.45], ROBOT, 0.85), low: () => from([3.7, -0.5, 1.0], [0.3, 0, 1], 0.85),
+  above: () => from([1.75, 0, 4.6], [1.6, 0, 0.76], 0.85), mine: () => { const m = JSON.parse(localStorage.getItem("my_spot")); return m && { ...m, fov: 0.85 }; } };
+let follow = false;  // the eyes stay on the robot; a drag then circles it
+let model, kin, gl, ball, noise, meshes = {};
 let state = { ready: false, can_repeat: false };
 let frames = [], head = null;  // the last seconds of simulator frames; the moment shown (a little behind the newest: smooth)
 let shot = null;  // the ball on show: {id, t0, pts: [[t, x, y, z]], end, result, rec: frames of the throw}
 let last = null;  // the last finished one, for the replay
-let replay = null, mouse = null, target = [1.1, 0], charge = null, aimed = null, score = { back: 0, of: 0, n: 0 };
+let replay = null, mouse = null, drag = null, target = [1.1, 0], charge = null, aimed = null, score = { back: 0, of: 0, n: 0 };
 
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
 
@@ -34,10 +45,11 @@ function on(m) {
     m.cut = cut; cut = false;
     frames.push(m);
     if (frames.length > 200) frames.shift();
-    if (shot) { if (!shot.done) shot.rec.push(m); if (m.b && !shot.end) shot.pts.push(...m.b); }
-  } else if (m.k === "state") { state = m; buttons(); }
+    if (shot) { if (!shot.done) shot.rec.push(m); if (m.b && !shot.end) shot.pts.push(...m.b); if (m.s) shot.seen.push(...m.s); }
+  } else if (m.k === "state") { state = m; mount(m.mount); buttons(); }
+  else if (m.k === "noise") noise?.on(m);
   else if (m.k === "launch") {
-    shot = { id: m.id, t0: m.t, pts: [], hits: [], end: null, result: null, rec: frames.slice(-10), done: false };
+    shot = { id: m.id, t0: m.t, pts: [], seen: [], mount: m.mount, hits: [], end: null, result: null, rec: frames.slice(-10), done: false };
     say(m.again ? "Same ball again" : "In play", "", "");
   } else if (m.k === "ball_end" && shot && shot.id === m.id) {
     const f = ball.fly(m.p, m.v, m.w, 1.6);
@@ -64,7 +76,9 @@ const NOSWING = {
 };
 const BAD = { net: "Your ball went into the net.", own: "Your ball stayed on your own side.", out: "Your ball missed the robot's side of the table.", body: "Your ball hit the robot without a bounce." };
 
-function say(title, text, cls) { $("title").textContent = title; $("title").className = cls; $("text").textContent = text; $("nums").hidden = true; }
+function mount(m) { if (m) Object.assign(model.bodies[m.body], { pos: m.pos, quat: m.quat }); }  // how the paddle sits on the wrist now
+
+function say(title, text, cls) { $("title").textContent = title; $("title").className = cls; $("text").textContent = text; $("nums").hidden = true; $("drew").hidden = true; }
 
 function show(r) {
   const T = { returned: ["Returned", "", "good"], hit: ["Hit, not returned", HIT[r.why], "bad"], missed: ["Swung and missed", "", "bad"],
@@ -76,6 +90,7 @@ function show(r) {
       `<tr><td>Off to the side</td><td>${r.side_mm} mm</td></tr>`;
     $("nums").hidden = false;
   }
+  noise?.drew(r);
   score.n++;
   if (r.valid) { score.of++; if (r.outcome === "returned") score.back++; }
   $("score").textContent = score.of ? `Returned ${score.back} of ${score.of}` : "";
@@ -88,10 +103,11 @@ function buttons() {
 }
 
 function sync() {
-  for (const k of ["speed", "z", "y", "top", "side"]) $(k).value = P[k];
+  for (const k of ["speed", "x", "y", "z", "top", "side"]) $(k).value = P[k];
   const lr = (v, a, b, u, n) => (Math.abs(v) < 0.005 ? "0" : `${Math.abs(v).toFixed(n)} ${u} ${v < 0 ? a : b}`);
   $("o-speed").textContent = `${P.speed.toFixed(1)} m/s`;
   $("o-z").textContent = `${P.z.toFixed(2)} m`;
+  $("o-x").textContent = lr(P.x - 3.19, "over table", "behind table", "m", 2);
   $("o-y").textContent = lr(P.y, "left", "right", "m", 2);
   $("o-top").textContent = lr(P.top, "back", "top", "rev/s", 0);
   $("o-side").textContent = lr(P.side, "left", "right", "rev/s", 0);
@@ -100,11 +116,11 @@ function sync() {
 }
 
 const set = (k, v) => { const e = $(k); P[k] = Math.max(+e.min, Math.min(+e.max, v)); sync(); };
-for (const k of ["speed", "z", "y", "top", "side"]) $(k).addEventListener("input", (e) => { P[k] = +e.target.value; sync(); });
+for (const k of ["speed", "x", "y", "z", "top", "side"]) $(k).addEventListener("input", (e) => { P[k] = +e.target.value; sync(); });
 for (const g of ["kind", "arc", "view"]) $(g).addEventListener("click", (e) => {
   const v = e.target.dataset.v;
   if (!v) return;
-  if (g === "kind" && v !== P.kind) { P.z = v === "serve" ? 1.2 : 1.66; P.speed = v === "serve" ? 5.2 : 4.8; target = v === "serve" ? [2.5, 0] : [1.1, 0]; mouse = null; }
+  if (g === "kind" && v !== P.kind) { Object.assign(P, START[v]); target = v === "serve" ? [2.5, 0] : [1.1, 0]; mouse = null; }
   P[g] = v;
   sync();
 });
@@ -112,7 +128,7 @@ for (const g of ["kind", "arc", "view"]) $(g).addEventListener("click", (e) => {
 async function post(what, body) {
   try {
     const r = await fetch(what, { method: "POST", body: body ? JSON.stringify(body) : "" });
-    if (!r.ok) say("Not thrown", await r.text() || `The simulator refused (${r.status}).`, "bad");
+    if (!r.ok) say(what === "noise" ? "Not changed" : "Not thrown", await r.text() || `The simulator refused (${r.status}).`, "bad");
   } catch { /* the event stream reports a lost connection */ }
 }
 
@@ -125,20 +141,91 @@ function throwNow() {
   post("throw", { p: a.p, v: a.v, w: a.w });
 }
 
-function again() { if (state.ready && state.can_repeat) { replay = null; replayBar(); state.ready = false; buttons(); post("again"); } }
+function again() { if (state.ready && state.can_repeat) { replay = null; replayBar(); state.ready = false; buttons(); post("again", { luck: $("luck").checked }); } }
 
 const CHARGE = { after: 180, time: 1300 };  // ms: a press shorter than `after` is a click
-canvas.addEventListener("pointermove", (e) => { mouse = [e.clientX, e.clientY]; aimed = null; });
-canvas.addEventListener("pointerdown", (e) => {
-  if (e.button || replay || !state.ready) return;
-  mouse = [e.clientX, e.clientY]; pick();
-  canvas.setPointerCapture(e.pointerId);
-  charge = performance.now();
+// What a press does depends on where it is: the ball: move it; the table: throw; anywhere else (or the right button): turn the eyes.
+const over = () => {
+  if (!mouse || !model) return "look";
+  if (!replay && state.ready) {
+    const h = gl.project(hand()), r = (model.physics.r * canvas.clientHeight) / (2 * Math.tan(camera()[2] / 2)) / Math.max(0.1, v3.dot(v3.sub(hand(), camera()[0]), axes().f));
+    if (h && Math.hypot(h[0] - mouse[0], h[1] - mouse[1]) < r + 8) return "ball";
+    if (spot()) return "table";
+  }
+  return "look";
+};
+const cursor = () => { canvas.style.cursor = drag ? "grabbing" : { ball: "grab", table: "crosshair", look: "move" }[over()]; };
+
+canvas.addEventListener("pointermove", (e) => {
+  const was = mouse;
+  mouse = [e.clientX, e.clientY]; aimed = null;
+  if (drag && was) {
+    const dx = mouse[0] - was[0], dy = mouse[1] - was[1], V = views[P.view];
+    if (drag === "look") {
+      const k = V.fov / canvas.clientHeight;  // the scene follows the hand, as in a map
+      if (follow) { circle(dx * -0.005, dy * 0.005); cursor(); return; }
+      V.yaw += dx * k; V.pitch = Math.max(-1.5, Math.min(1.5, V.pitch + dy * k));
+    } else if (drag === "slide") {
+      const { r, u } = axes(), k = (2.5 * Math.tan(V.fov / 2)) / (canvas.clientHeight / 2);
+      go(v3.add(v3.scale(r, -dx * k), v3.scale(u, dy * k)));
+    } else {  // the ball: in the plane that faces the eyes, at its own distance
+      const { f, r, u } = axes(), d = v3.dot(v3.sub(hand(), V.eye), f), k = (d * Math.tan(V.fov / 2)) / (canvas.clientHeight / 2);
+      moveBall(v3.add(drag.at, v3.add(v3.scale(r, dx * k), v3.scale(u, -dy * k))));
+    }
+  }
+  cursor();
 });
-canvas.addEventListener("pointerup", () => { if (charge !== null) { charging(); charge = null; throwNow(); } });
-canvas.addEventListener("pointercancel", () => { charge = null; });
-canvas.addEventListener("wheel", (e) => { e.preventDefault(); set("speed", P.speed - Math.sign(e.deltaY) * 0.1); }, { passive: false });
+// The eyes' place, kept inside the room; with `follow` they turn back to the robot and stay 0.6 m off it.
+const ROOM = [[-8, 10], [-7, 7], [0.2, 6]];
+function go(step) {
+  const V = views[P.view], q = V.eye.map((x, i) => Math.max(ROOM[i][0], Math.min(ROOM[i][1], x + step[i])));
+  aimed = null;
+  if (follow && Math.hypot(...v3.sub(q, ROBOT)) < 0.6) return;
+  V.eye = q;
+  if (follow) Object.assign(V, from(q, ROBOT, V.fov));
+}
+function circle(da, de) {  // around the robot: sideways, and up / down
+  const V = views[P.view], d = v3.sub(V.eye, ROBOT), n = Math.max(0.6, Math.hypot(...d)), a = Math.atan2(d[1], d[0]) + da;
+  const e = Math.max(-0.5, Math.min(1.5, Math.asin(d[2] / Math.hypot(...d)) + de)), c = n * Math.cos(e);
+  go(v3.sub(v3.add(ROBOT, [c * Math.cos(a), c * Math.sin(a), n * Math.sin(e)]), V.eye));
+}
+function moveBall(q) {  // q: where the hand is; the ball stays inside the sliders' limits meanwhile
+  if (drag) drag.at = q;
+  ["x", "y", "z"].forEach((k, i) => { P[k] = Math.max(+$(k).min, Math.min(+$(k).max, q[i])); });
+  sync();
+}
+canvas.addEventListener("pointerdown", (e) => {
+  if (drag || charge !== null || e.button > 2 || !model) return;
+  mouse = [e.clientX, e.clientY];
+  const what = e.shiftKey || e.button === 1 ? "slide" : e.button ? "look" : over();
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  if (document.activeElement) document.activeElement.blur();
+  if (what === "table") { pick(); charge = performance.now(); } else drag = what === "ball" ? { at: hand() } : what;
+  cursor();
+});
+const release = (thrown) => { if (charge !== null && thrown) { charging(); charge = null; throwNow(); } charge = null; drag = null; cursor(); };
+canvas.addEventListener("pointerup", () => release(true));
+canvas.addEventListener("pointercancel", () => release(false));
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const n = -Math.sign(e.deltaY || e.deltaX);
+  if (drag && drag.at) moveBall(v3.add(drag.at, v3.scale(axes().f, 0.05 * n)));  // nearer / farther
+  else if (!drag) go(v3.scale(axes().f, 0.2 * n));
+}, { passive: false });
 $("again").onclick = again;
+$("ballhome").onclick = () => { const { x, y, z } = START[P.kind]; Object.assign(P, { x, y, z }); sync(); };
+$("home").onclick = () => { $("follow").checked = follow = false; views[P.view] = VIEWS()[P.view]; aimed = null; };
+$("spots").onclick = (e) => {
+  const at = SPOTS[e.target.dataset.s], V = at && at();
+  if (!V) return;
+  P.view = "me"; views.me = V; if (follow) go([0, 0, 0]);
+  sync();
+};
+$("save").onclick = () => { const { eye, yaw, pitch } = views[P.view]; localStorage.setItem("my_spot", JSON.stringify({ eye, yaw, pitch })); $("spots").lastElementChild.disabled = false; };
+$("spots").lastElementChild.disabled = !localStorage.getItem("my_spot");
+$("follow").onchange = (e) => { follow = e.target.checked; if (follow) go([0, 0, 0]); };
 $("reset").onclick = () => post("reset");
 $("replay").onclick = () => startReplay();
 $("close").onclick = () => { replay = null; replayBar(); };
@@ -147,11 +234,24 @@ $("rate").onclick = () => { replay.rate = replay.rate === 1 ? 0.25 : 1; replayBa
 $("seek").oninput = (e) => { replay.t = replay.t0 + (+e.target.value) * (replay.t1 - replay.t0); replay.on = false; replayBar(); };
 addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const k = e.key.toLowerCase(), f = { a: () => set("y", P.y - 0.05), d: () => set("y", P.y + 0.05), w: () => set("z", P.z + 0.05), s: () => set("z", P.z - 0.05),
-    r: () => { if (!e.repeat) again(); }, p: () => (replay ? $("close").onclick() : startReplay()), 1: () => { P.view = "me"; sync(); }, 2: () => { P.view = "side"; sync(); },
+  const k = e.key.toLowerCase(), f = { r: () => { if (!e.repeat) again(); }, p: () => (replay ? $("close").onclick() : startReplay()), 1: () => { P.view = "me"; sync(); }, 2: () => { P.view = "side"; sync(); },
     3: () => { P.view = "robot"; sync(); }, escape: () => { charge = null; if (replay) $("close").onclick(); } }[k];
-  if (f && model) f();
+  if (!model) return;
+  if (f) f();
+  else if (k in WALK && !(e.target.type === "range" && k.startsWith("arrow"))) { held.add(k); e.preventDefault(); }
 });
+const WALK = { w: [1, 0, 0], arrowup: [1, 0, 0], s: [-1, 0, 0], arrowdown: [-1, 0, 0], a: [0, -1, 0], arrowleft: [0, -1, 0], d: [0, 1, 0], arrowright: [0, 1, 0], e: [0, 0, 1], q: [0, 0, -1] };
+const held = new Set();
+let fast = false;
+for (const t of ["keydown", "keyup"]) addEventListener(t, (e) => { fast = e.shiftKey; });
+addEventListener("keyup", (e) => held.delete(e.key.toLowerCase()));
+addEventListener("blur", () => held.clear());
+function walk(dt) {  // forward / right as the eyes look (level), and up
+  if (!held.size) return;
+  const { yaw } = views[P.view], c = Math.cos(yaw), n = Math.sin(yaw), m = [0, 0, 0];
+  for (const k of held) { const [f, r, u] = WALK[k]; m[0] += f * c + r * n; m[1] += f * n - r * c; m[2] += u; }
+  go(v3.scale(m, (fast ? 4 : 1.5) * dt));
+}
 
 function charging() {  // the speed while the button is held
   const ms = performance.now() - charge - CHARGE.after;
@@ -159,28 +259,31 @@ function charging() {  // the speed while the button is held
 }
 
 // ---- aiming ------------------------------------------------------------------------------------------------------------------
-const hand = () => [RELEASE_X[P.kind], P.y, P.z];
+const hand = () => [P.x, P.y, P.z];
 
-function camera() {
-  if (P.view === "side") return [[1.7, -4.3, 1.9], [1.6, 0, 0.8], 0.72];
-  if (P.view === "robot") return [[-1.9, 0.75, 2.0], [1.7, 0, 0.8], 0.8];
-  return [[RELEASE_X[P.kind] + 0.85, P.y - 0.28, 1.72], [0.7, P.y * 0.3, 0.9], 0.85];
+function axes() {  // the way the eyes look: forward, right, up
+  const { yaw, pitch } = views[P.view], c = Math.cos(pitch), f = [c * Math.cos(yaw), c * Math.sin(yaw), Math.sin(pitch)], r = [Math.sin(yaw), -Math.cos(yaw), 0];
+  return { f, r, u: v3.cross(r, f) };
 }
 
-function pick() {  // the table spot under the cursor
-  if (!mouse) return;
-  const [eye, at, fov] = camera(), f = v3.norm(v3.sub(at, eye)), r = v3.norm(v3.cross(f, [0, 0, 1])), u = v3.cross(r, f);
+function camera() { const V = views[P.view]; return [V.eye, v3.add(V.eye, axes().f), V.fov]; }
+
+function spot() {  // where the cursor points on the table (or just beside it), or null
+  if (!mouse) return null;
+  const { f, r, u } = axes(), [eye, , fov] = camera(), T = model.physics.table;
   const h = canvas.clientHeight, k = Math.tan(fov / 2) / (h / 2), sx = (mouse[0] - canvas.clientWidth / 2) * k, sy = (h / 2 - mouse[1]) * k;
-  const d = v3.add(f, v3.add(v3.scale(r, sx), v3.scale(u, sy))), top = model.physics.table.h;
-  if (d[2] > -0.02) return;
-  const s = (top - eye[2]) / d[2], x = eye[0] + s * d[0], y = eye[1] + s * d[1];
-  target = [Math.max(0.1, Math.min(RELEASE_X[P.kind] - 0.1, x)), Math.max(-1.3, Math.min(1.3, y))];
+  const d = v3.add(f, v3.add(v3.scale(r, sx), v3.scale(u, sy))), s = (T.h - eye[2]) / d[2];
+  if (!(s > 0)) return null;
+  const x = eye[0] + s * d[0], y = eye[1] + s * d[1];
+  return Math.abs(x - T.cx) < T.l / 2 + 0.15 && Math.abs(y - T.cy) < T.w / 2 + 0.15 ? [x, y] : null;
 }
+
+function pick() { const q = drag ? null : spot(); if (q) target = q; }  // (off the table: the last spot stays)
 
 function aim() {
   if (aimed) return aimed;
   if (charge === null) pick();
-  const p = hand(), a = ball.aim(p, target, P.speed, { top: P.top, side: P.side }, P.arc === "high");
+  const p = hand(), goal = [Math.min(target[0], P.x - 0.1), target[1]], a = ball.aim(p, goal, P.speed, { top: P.top, side: P.side }, P.arc === "high");
   const f = ball.fly(p, a.v, a.w, 2, (s) => s.p[0] < 0.3 || (s.hits.length && s.hits[s.hits.length - 1].what === "floor"));
   const H = f.hits.map((h) => h.what), n = H.indexOf("near"), floor = H.indexOf("floor");
   const good = n >= 0 && (floor < 0 || n < floor) && H.slice(0, n).filter((h) => h === "far").length <= 1;
@@ -265,7 +368,9 @@ function draw(now) {
     t = replay.t; src = replay.s.rec; s = replay.s;
   }
   if (charge !== null) charging();
+  walk(dt);
   gl.setCamera(...camera());
+  mount(replay ? replay.s.mount : state.mount);
   const pose = at(src, t);
   drawModel(pose ? pose.q : model.qpos0);
   if (pose) gl.add(gl.geo.quad, [pose.q[0], pose.q[1], 0.002], ONE, [0.42, 0.42, 1], [0, 0, 0, 0.5], 0, "blob");
@@ -277,6 +382,7 @@ function draw(now) {
     for (const q of s.pts) if (q[0] <= t && (replay || q[0] > t - 0.35)) tail.push(q[1], q[2], q[3]);
     gl.addTube(tail, 0.006, () => [1, 0.62, 0.25, 1], 6);
   }
+  if (s && $("seen").checked) for (const q of s.seen) if (q[0] <= t && (replay || q[0] > t - 0.7)) gl.add(gl.geo.ball, q.slice(1), ONE, [0.009, 0.009, 0.009], [0.85, 0.9, 1, 1], 0.6);
   if (pose && pose.tp) dot(pose.tp, 0.03, [...GREEN, 0.55]);  // where it plans to hit now
   const r = replay && replay.s.result;
   if (r && r.plan_p) { dot(r.plan_p, 0.03, [...GREEN, 0.75]); if (t >= r.t_hit) dot(r.face_p, 0.03, [...BLUE, 0.9]); }
@@ -312,10 +418,14 @@ function hud() {
     ball = new Ball(model.physics);
     $("run").textContent = "Policy: " + model.settings.checkpoint.split("/").slice(-2).join("/").replace(/\.pt$/, "");
     $("run").title = model.settings.args.join(" ");
+    if (model.noise) noise = new NoisePanel(model.noise, post, (v) => {  // the aiming line knows the settings, not the random part
+      const f = model.physics, o = model.flight0 ??= { d: f.k_drag, m: f.k_magnus };
+      f.table.e = v.table_e[0]; f.table.mu = v.table_mu[0]; f.k_drag = o.d * v.air_drag[0]; f.k_magnus = o.m * v.spin_curve[0]; aimed = null;
+    });
     kin = new Kinematics(model);
     for (const g of model.geoms) for (const [name, c] of LOOK) if (g.name.startsWith(name)) g.rgba = c;
     for (const k in model.meshes) meshes[k] = gl.triangles(new Float32Array(b64(model.meshes[k].v)), new Uint16Array(b64(model.meshes[k].f)));
-    window.game = { P, ball, model, camera, aim, get state() { return state; }, get shot() { return shot; }, get last() { return last; }, get head() { return head; }, get frames() { return frames; },
+    window.game = { P, noise, get views() { return views; }, hand, ball, model, camera, aim, get state() { return state; }, get shot() { return shot; }, get last() { return last; }, get head() { return head; }, get frames() { return frames; },
       project: (p) => gl.project(p) };  // (for tests and the console)
     sync();
     connect();

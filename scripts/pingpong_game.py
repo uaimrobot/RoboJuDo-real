@@ -5,7 +5,7 @@
 
 run_pingpong.py builds the pipeline from the config and the flags, as for the robot; this module steps it at real time, serves the page
 (pingpong_game_web/) and plays the opponent: the world's cameras see the browser's balls instead of a scenario's. Every throw is saved
-(logs/pingpong-game/*.jsonl) with its start state and the command's flags. Simulation only. It listens on this computer only
+(logs/pingpong-game/*.jsonl) with its start state, the noise settings and the command's flags. Simulation only. It listens on this computer only
 (--game-host 0.0.0.0 opens it to the network: there is no login).
 """
 
@@ -14,8 +14,10 @@ import json
 import math
 import os
 import queue
+import random
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -131,8 +133,9 @@ def check_throw(d):
 class Game:
     """The simulation, stepped by one thread (run()); the web threads only put commands in and take messages out."""
 
-    def __init__(self, pipe, cfg, args, max_tilt_deg=40.0, start_offset=(0.0, 0.0, 0.0)):
+    def __init__(self, pipe, cfg, args, max_tilt_deg=40.0, start_offset=(0.0, 0.0, 0.0), noise=()):
         import numpy as np
+        from pingpong_noise import Noise
 
         self.np, self.pipe = np, pipe
         self.env, self.rt = pipe.env, pipe._inner_policy().rt
@@ -144,8 +147,10 @@ class Game:
         self.old_shots = []  # the runtime's records from before the robot's resets (a reset empties rt.shots)
         self.dt = 1.0 / cfg.policy.freq
         self.model = model_json(self.env.model)
-        self.model.update(settings=self.settings, physics=self._physics())
+        self.noise = Noise(pipe, self.world, noise)
+        self.model.update(settings=self.settings, physics=self._physics(), noise=self.noise.describe())
         self.model_bytes = json.dumps(self.model, separators=(",", ":")).encode()
+        self.face = deque(maxlen=250)  # (t, the paddle face's true centre)
         self.cmd = queue.Queue(maxsize=8)
         self.clients, self.lock = set(), threading.Lock()
         self.shot = self.last = self.pending = None
@@ -200,14 +205,19 @@ class Game:
                     self.clients.discard(q)
 
     def state(self):
-        return dict(k="state", ready=self.shot is None and self.pending is None, can_repeat=self.last is not None)
+        return dict(k="state", ready=self.shot is None and self.pending is None, can_repeat=self.last is not None, mount=self.noise.mount)
+
+    def noise_state(self):
+        return dict(k="noise", values=self.noise.values, preset=self.noise.preset)
 
     # ---- the simulation thread
-    def reset(self):
-        """The robot back in its ready pose at home; the world's clock goes on."""
+    def reset(self, seed=None):
+        """The robot back in its ready pose at home; the world's clock goes on. seed: of the next throw's random numbers (None: new)."""
         env, rt = self.env, self.rt
         t = float(env.data.time) + 0.2
         self.world._cameras(t, hide_ball=True)  # (pictures of the old pose still on their way: dropped)
+        self.noise.flush()
+        self.noise.draw(random.getrandbits(32) if seed is None else seed)
         env.shot, env.ball_log = None, []
         env.ball.active[:] = False
         lib = rt.lib
@@ -230,10 +240,12 @@ class Game:
         w.cfg_ctrl.n_shots = w.k + 1
         w.next_launch = 0.0
         self.n += 1
-        self.shot = dict(id=self.n, ball=ball, again=again, t0=float(self.env.data.time), n_shots=len(self.rt.shots), n_busy=self.rt.n_busy,
+        self.noise.launch(float(self.env.data.time))
+        self.shot = dict(id=self.n, ball=ball, again=again, t0=float(self.env.data.time), seed=self.noise.seed, drawn=self.noise.drawn,
+                         noise=self.noise.command(), n_shots=len(self.rt.shots), n_busy=self.rt.n_busy,
                          contacts=[], result=None, t_end=None, n_results=len(self.env.results))
-        self.last = ball
-        self.send(dict(k="launch", id=self.n, t=self.shot["t0"], again=again))
+        self.last, self.last_seed = ball, self.noise.seed
+        self.send(dict(k="launch", id=self.n, t=self.shot["t0"], again=again, mount=self.noise.mount))
 
     def _contacts(self, ev):
         s = self.shot
@@ -253,12 +265,20 @@ class Game:
                 self.pending = None
                 self.reset()
                 self.send(dict(k="reset"))
+            elif kind == "noise":
+                try:
+                    self.noise.set(d.get("set"), d.get("preset"))
+                except ValueError as e:  # (checked by the web thread already)
+                    print(f"[game] noise refused: {e}", flush=True)
+                if self.shot is None:  # else: from the next throw on
+                    self.noise.draw(self.noise.seed)
+                self.send(self.noise_state())
             elif self.shot is not None or self.pending is not None:
                 pass  # a ball is in play
             elif kind == "throw":
                 self._launch(d, False)
             elif kind == "again" and self.last is not None:  # the same ball from the same start: the robot at home, at rest
-                self.reset()
+                self.reset(self.last_seed if d else None)
                 self.pending = self.last
                 self.send(dict(k="reset"))
             self.send(self.state())
@@ -270,13 +290,17 @@ class Game:
         if self.pending is not None and now - self.t_reset > 1.2:
             ball, self.pending = self.pending, None
             self._launch(ball, True)
-        self.pipe.step()
+        if not self.noise.frozen(now):
+            self.pipe.step()
+        self.face.append((float(env.data.time), env.data.xpos[self.noise.face].copy()))
         t, sw = float(env.data.time), self.rt.swing
         f = dict(k="f", t=round(t, 4), q=[round(float(v), 4) for v in env.data.qpos], lag=round(self.lag, 3))
         if self.shot is not None and env.ball_log:
             f["b"] = [[round(ts, 4)] + [round(float(v), 4) for v in p] for ts, p, _ in env.ball_log if ts > now + 1e-9]
         if sw.mode == 1:
             f["tp"] = [round(float(v), 3) for v in sw.tp]
+        if self.noise.seen:  # where the cameras saw the ball
+            f["s"], self.noise.seen[:] = list(self.noise.seen), []
         self.send(f)
         self._outcome(t)
         g = env.base_quat  # (x, y, z, w)
@@ -303,12 +327,12 @@ class Game:
                 self._finish(t)
 
     def _paddle(self, rec):
-        """Where the paddle was against the plan at the planned hit time (the page's "how late")."""
+        """Where the paddle really was (its true place, not the robot's own idea of it) against the plan at the planned hit time."""
         np = self.np
         if not rec or not rec.get("played") or not rec.get("plans") or not rec.get("steps"):
             return {}
-        f, S, p = rec["step_fields"], np.array(rec["steps"], float), rec["plans"][-1]
-        t, F, ts = S[:, f.index("t")], S[:, [f.index(k) for k in ("face_x", "face_y", "face_z")]], float(p["t_strike"])
+        p = rec["plans"][-1]
+        t, F, ts = np.array([x[0] for x in self.face]) - float(rec["t_origin"]), np.array([x[1] for x in self.face]), float(p["t_strike"])
         if not t[0] <= ts <= t[-1]:
             return {}
         e = np.array([np.interp(ts, t, F[:, j]) for j in range(3)]) - np.array(p["p_face"], float)
@@ -348,15 +372,16 @@ class Game:
         out = dict(k="result", id=s["id"], outcome=oc, why=why, valid=valid, serve=serve, again=s["again"], t=round(t, 4),
                    swing=(rec or {}).get("swing"), end=(rec or {}).get("end"), contacts=C, **self._paddle(rec))
         ms = [float(x[-1] if isinstance(x, (list, tuple)) else x) for x in (rec or {}).get("compute_ms") or []]
-        out.update(first_plan_s=(rec or {}).get("first_plan_s"), compute_ms=[round(sorted(ms)[len(ms) // 2], 1), round(max(ms), 1)] if ms else None)
+        out.update(drawn=s["drawn"], froze=self.noise.froze, first_plan_s=(rec or {}).get("first_plan_s"), compute_ms=[round(sorted(ms)[len(ms) // 2], 1), round(max(ms), 1)] if ms else None)
         if self.path is None:  # (the warm-up)
             return
+        self.noise.draw(random.getrandbits(32))  # now, so that the robot stands still in the next throw's world when it comes
         self.send(out)
         self.send(self.state())
         late = f"; paddle {out['off_mm']} mm from its plan, {abs(out['late_ms'])} ms {'late' if out['late_ms'] >= 0 else 'early'}" if "off_mm" in out else ""
         print(f"[game] throw {out['id']}: {oc.replace('_', ' ')}{f' ({why})' if why else ''}{late}", flush=True)
         with open(self.path, "a") as fh:
-            fh.write(json.dumps(dict({k: v for k, v in out.items() if k != "k"}, p0=s["ball"][0], v0=s["ball"][1], w0=s["ball"][2],
+            fh.write(json.dumps(dict({k: v for k, v in out.items() if k != "k"}, p0=s["ball"][0], v0=s["ball"][1], w0=s["ball"][2], seed=s["seed"], noise=s["noise"],
                                      date=time.strftime("%Y-%m-%d %H:%M:%S"), settings=self.settings)) + "\n")
 
     def run(self):
@@ -381,6 +406,8 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 
 
 def handler(game):
+    from pingpong_noise import check
+
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -416,6 +443,7 @@ def handler(game):
             with game.lock:
                 game.clients.add(q)
             game.send(game.state(), only=q)
+            game.send(game.noise_state(), only=q)
             try:
                 while q in game.clients or not q.empty():
                     try:
@@ -443,8 +471,17 @@ def handler(game):
                 if kind == "throw":
                     d = json.loads(body)
                     game.cmd.put_nowait((kind, check_throw(d if isinstance(d, dict) else {})))
-                elif kind in ("again", "reset"):
+                elif kind == "again":  # {"luck": true}: with the same random numbers too
+                    d = json.loads(body) if body else {}
+                    game.cmd.put_nowait((kind, isinstance(d, dict) and d.get("luck") is True))
+                elif kind == "reset":
                     game.cmd.put_nowait((kind, None))
+                elif kind == "noise":
+                    d = json.loads(body)
+                    if not isinstance(d, dict) or not isinstance(d.get("set") or {}, dict) or not (d.get("preset") is None or d["preset"] in game.noise.presets):
+                        raise ValueError("noise: {preset, set}")
+                    check(d.get("set") or {})
+                    game.cmd.put_nowait((kind, d))
                 else:
                     return self.reply(404)
             except ValueError as e:
