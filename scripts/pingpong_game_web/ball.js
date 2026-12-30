@@ -21,7 +21,7 @@ export class Ball {
 
   // From p, v, w: {pts: [[t, x, y, z], ...], hits: [{what, t, p}]}. stop(state) -> true ends it.
   fly(p, v, w, tMax = 2, stop = null, h = 0.0025) {
-    const { r, table: T, floor } = this.c, pts = [[0, ...p]], hits = [];
+    const { r, table: T, floor } = this.c, pts = [[0, ...p]], hits = [], vel = [[v, w]];  // vel: speed and spin at each point
     const x0 = T.cx - T.l / 2, x1 = T.cx + T.l / 2, hy = T.w / 2, top = T.h + r;
     for (let k = 1; k * h <= tMax; k++) {
       const v1 = axpy(v, h, this.accel(axpy(v, h / 2, this.accel(v, w)), w));
@@ -44,9 +44,10 @@ export class Ball {
         hits.push({ what: hit.what === "table" ? (hit.c[0] < T.cx ? "near" : "far") : hit.what, t: (k - 1 + tau) * h, p: hit.c });
       } else { p = q; v = v1; }
       pts.push([k * h, ...p]);
+      vel.push([v, w]);
       if (stop && stop({ p, v, hits })) break;
     }
-    return { pts, hits, v, w };
+    return { pts, hits, vel, v, w };
   }
 
   // Where a throw first comes down to the table top's height: [x, y].

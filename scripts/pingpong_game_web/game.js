@@ -3,6 +3,7 @@ import { Renderer, v3 } from "./gl.js";
 import { Kinematics } from "./fk.js";
 import { Ball } from "./ball.js";
 import { NoisePanel } from "./noise.js";
+import { Rally, REACH } from "./rally.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("c"), ONE = [1, 0, 0, 0];
@@ -18,11 +19,13 @@ const VIEWS = () => ({ me: from([3.95, -0.51, 1.72], [0.7, -0.07, 0.9], 0.85), s
 let views = VIEWS();
 const ROBOT = [0, 0, 1];  // about its chest at home
 // Places to stand in the "my eyes" view (left / right as you face the robot).
-const SPOTS = { start: () => VIEWS().me, left: () => from([3.1, -2.1, 1.7], [0.5, 0, 0.9], 0.85), right: () => from([3.1, 2.1, 1.7], [0.5, 0, 0.9], 0.85),
+const RALLY_VIEW = () => from([5.3, 0, 1.95], [1.2, 0, 0.85], 0.85);  // further back: room for the paddle
+const home = () => (rally?.on ? RALLY_VIEW() : VIEWS().me);
+const SPOTS = { start: () => home(), left: () => from([3.1, -2.1, 1.7], [0.5, 0, 0.9], 0.85), right: () => from([3.1, 2.1, 1.7], [0.5, 0, 0.9], 0.85),
   net: () => from([1.82, -1.9, 1.5], [0.4, 0, 0.95], 0.85), close: () => from([1.5, -0.9, 1.45], ROBOT, 0.85), low: () => from([3.7, -0.5, 1.0], [0.3, 0, 1], 0.85),
   above: () => from([1.75, 0, 4.6], [1.6, 0, 0.76], 0.85), mine: () => { const m = JSON.parse(localStorage.getItem("my_spot")); return m && { ...m, fov: 0.85 }; } };
 let follow = false;  // the eyes stay on the robot; a drag then circles it
-let model, kin, gl, ball, noise, meshes = {};
+let model, kin, gl, ball, noise, rally, meshes = {};
 let state = { ready: false, can_repeat: false };
 let frames = [], head = null;  // the last seconds of simulator frames; the moment shown (a little behind the newest: smooth)
 let shot = null;  // the ball on show: {id, t0, pts: [[t, x, y, z]], end, result, rec: frames of the throw}
@@ -50,17 +53,21 @@ function on(m) {
   else if (m.k === "noise") noise?.on(m);
   else if (m.k === "launch") {
     shot = { id: m.id, t0: m.t, pts: [], seen: [], mount: m.mount, hits: [], end: null, result: null, rec: frames.slice(-10), done: false };
-    say(m.again ? "Same ball again" : "In play", "", "");
-  } else if (m.k === "ball_end" && shot && shot.id === m.id) {
+    if (m.rally > 1) rally.launched(shot);
+    else { rally.start(); say(m.again ? "Same ball again" : "In play", "", ""); }
+  } else if (m.k === "hit" && shot && shot.id === m.id) rally.robotHit(m); else if (m.k === "ball_end" && shot && shot.id === m.id) {
     const f = ball.fly(m.p, m.v, m.w, 1.6);
     shot.end = m.t;
     shot.pts.push(...f.pts.slice(1).filter((_, i) => i % 2).map((q) => [q[0] + m.t, q[1], q[2], q[3]]));
   } else if (m.k === "result") {
     if (shot && shot.id === m.id) { shot.result = m; last = shot; setTimeout((s) => { s.done = true; }, 900, shot); }
     show(m);
+    rally.result(m);
+    if (rally.on && rally.strokes) say(`Rally: ${rally.strokes}`, "", "good");
     buttons();
   } else if (m.k === "reset") {
     cut = true;
+    if (m.fell) rally.end("robot"); else rally.stop();
     if (shot && shot.rec) shot.done = true;
     if (m.fell) say("The robot fell", "It is back in its ready pose. In the lab, the operator would have stopped it.", "bad");
     else { shot = null; say("Robot reset", state.can_repeat ? "It stands at home, at rest." : "", ""); }
@@ -95,6 +102,35 @@ function show(r) {
   if (r.valid) { score.of++; if (r.outcome === "returned") score.back++; }
   $("score").textContent = score.of ? `Returned ${score.back} of ${score.of}` : "";
 }
+
+const canThrow = () => state.ready && !rally.busy;
+let nextBall = 0;  // Auto: when the next rally starts by itself
+
+function rallyOver(who, n) {
+  const title = $("title").textContent, best = `Rally: ${n} hits over the net${rally.best > n ? ` (best ${rally.best})` : ", your best"}.`.replace("1 hits", "1 hit");
+  if (who === "you") say("You missed", best, "bad");
+  else if (who === "lost") say("Rally stopped", "Your hit came too late for the simulator. " + best, "bad");
+  else $("text").textContent = `${$("text").textContent || title + "."} ${best}`;
+  nextBall = performance.now() + 2000;
+}
+
+function setRally(v) {
+  rally.mode = v; rally.stop();
+  views.me = home(); P.view = "me"; nextBall = performance.now() + 1000;
+  if (v !== "off" && P.arc === "high") P.arc = "low";
+  say(v === "off" ? "Your throw" : v === "me" ? "Rally: you and the robot" : "Rally: automatic", v === "off" ? "Point at its side of the table and click."
+    : v === "me" ? "Click to throw the first ball. Then move the mouse so that your paddle meets the ball. Move it sideways to steer, up for a faster ball."
+      : "The page throws and hits the ball back for you.", "");
+  sync(); rallyButtons();
+}
+function rallyButtons() {
+  for (const b of $("rally").children) b.setAttribute("aria-pressed", String(b.dataset.v === rally.mode));
+  for (const b of $("reach").children) b.setAttribute("aria-pressed", String(b.dataset.v === rally.reach));
+  $("reachrow").hidden = rally.mode !== "me";
+}
+$("rally").onclick = (e) => { if (e.target.dataset.v) setRally(e.target.dataset.v); };
+$("reach").onclick = (e) => { if (e.target.dataset.v) { rally.reach = e.target.dataset.v; rallyButtons(); } };
+setInterval(() => { if (rally?.on) rally.ping(); }, 2000);
 
 // ---- controls ----------------------------------------------------------------------------------------------------------------
 function buttons() {
@@ -135,26 +171,27 @@ async function post(what, body) {
 function throwNow() {
   if (replay) return;
   const a = aim();
-  if (!state.ready) return;
+  if (!canThrow()) return;
   state.ready = false;  // (until the simulator says so again)
   buttons();
-  post("throw", { p: a.p, v: a.v, w: a.w });
+  post("throw", { p: a.p, v: a.v, w: a.w, rally: rally.on });
 }
 
-function again() { if (state.ready && state.can_repeat) { replay = null; replayBar(); state.ready = false; buttons(); post("again", { luck: $("luck").checked }); } }
+function again() { if (canThrow() && state.can_repeat) { replay = null; replayBar(); state.ready = false; buttons(); post("again", { luck: $("luck").checked, rally: rally.on }); } }
 
 const CHARGE = { after: 180, time: 1300 };  // ms: a press shorter than `after` is a click
 // What a press does depends on where it is: the ball: move it; the table: throw; anywhere else (or the right button): turn the eyes.
+const playing = () => rally?.mode === "me" && !replay && (rally.busy || (shot && !shot.result));  // the cursor is the paddle
 const over = () => {
   if (!mouse || !model) return "look";
-  if (!replay && state.ready) {
+  if (!replay && canThrow()) {
     const h = gl.project(hand()), r = (model.physics.r * canvas.clientHeight) / (2 * Math.tan(camera()[2] / 2)) / Math.max(0.1, v3.dot(v3.sub(hand(), camera()[0]), axes().f));
     if (h && Math.hypot(h[0] - mouse[0], h[1] - mouse[1]) < r + 8) return "ball";
     if (spot()) return "table";
   }
   return "look";
 };
-const cursor = () => { canvas.style.cursor = drag ? "grabbing" : { ball: "grab", table: "crosshair", look: "move" }[over()]; };
+const cursor = () => { canvas.style.cursor = drag ? "grabbing" : playing() ? "none" : { ball: "grab", table: "crosshair", look: "move" }[over()]; };
 
 canvas.addEventListener("pointermove", (e) => {
   const was = mouse;
@@ -216,7 +253,7 @@ canvas.addEventListener("wheel", (e) => {
 }, { passive: false });
 $("again").onclick = again;
 $("ballhome").onclick = () => { const { x, y, z } = START[P.kind]; Object.assign(P, { x, y, z }); sync(); };
-$("home").onclick = () => { $("follow").checked = follow = false; views[P.view] = VIEWS()[P.view]; aimed = null; };
+$("home").onclick = () => { $("follow").checked = follow = false; views[P.view] = P.view === "me" ? home() : VIEWS()[P.view]; aimed = null; };
 $("spots").onclick = (e) => {
   const at = SPOTS[e.target.dataset.s], V = at && at();
   if (!V) return;
@@ -268,11 +305,15 @@ function axes() {  // the way the eyes look: forward, right, up
 
 function camera() { const V = views[P.view]; return [V.eye, v3.add(V.eye, axes().f), V.fov]; }
 
+function ray() {  // from the eyes through the cursor
+  const { f, r, u } = axes(), [eye, , fov] = camera();
+  const h = canvas.clientHeight, k = Math.tan(fov / 2) / (h / 2), sx = (mouse[0] - canvas.clientWidth / 2) * k, sy = (h / 2 - mouse[1]) * k;
+  return [eye, v3.add(f, v3.add(v3.scale(r, sx), v3.scale(u, sy)))];
+}
+
 function spot() {  // where the cursor points on the table (or just beside it), or null
   if (!mouse) return null;
-  const { f, r, u } = axes(), [eye, , fov] = camera(), T = model.physics.table;
-  const h = canvas.clientHeight, k = Math.tan(fov / 2) / (h / 2), sx = (mouse[0] - canvas.clientWidth / 2) * k, sy = (h / 2 - mouse[1]) * k;
-  const d = v3.add(f, v3.add(v3.scale(r, sx), v3.scale(u, sy))), s = (T.h - eye[2]) / d[2];
+  const [eye, d] = ray(), T = model.physics.table, s = (T.h - eye[2]) / d[2];
   if (!(s > 0)) return null;
   const x = eye[0] + s * d[0], y = eye[1] + s * d[1];
   return Math.abs(x - T.cx) < T.l / 2 + 0.15 && Math.abs(y - T.cy) < T.w / 2 + 0.15 ? [x, y] : null;
@@ -298,7 +339,7 @@ function aim() {
 
 // ---- replay ------------------------------------------------------------------------------------------------------------------
 function startReplay() {
-  if (!last || last.rec.length < 2 || charge !== null) return;
+  if (!last || last.rec.length < 2 || charge !== null || rally.busy) return;
   replay = { s: last, t0: last.rec[0].t, t1: last.rec[last.rec.length - 1].t, t: last.rec[0].t, on: true, rate: 0.25 };
   replayBar();
 }
@@ -343,6 +384,20 @@ function drawModel(q) {
   });
 }
 
+function myPaddle(t) {  // the player's paddle, its face toward the robot; a short push when it hits
+  const [x, y, z] = rally.pos, k = rally.swing >= 0 ? Math.sin((Math.PI * rally.swing) / 0.3) : 0, X = x + 0.02 - 0.1 * k, a = -0.12 - 0.5 * k, c = Math.cos(a / 2), n = Math.sin(a / 2);
+  const Q = [c, 0, n, 0], tilt = (v) => [X + Math.cos(a) * v[0] + Math.sin(a) * v[2], y + v[1], z - Math.sin(a) * v[0] + Math.cos(a) * v[2]], h = Math.SQRT1_2;
+  const face = [h * (c - n), 0, h * (c + n), 0];  // the cylinder's axis turned to x, then tilted
+  gl.add(gl.geo.cylinder, tilt([0, 0, 0]), face, [0.078, 0.078, 0.005], [0.95, 0.2, 0.16, 1], 0.45);
+  gl.add(gl.geo.box, tilt([0, 0, -0.12]), Q, [0.011, 0.014, 0.05], [0.8, 0.65, 0.45, 1], 0.4);
+  const m = rally.fl && !rally.fl.dead && rally.fl.good && rally.fl.meet;
+  if (m && rally.mode === "me") {  // where to be: a ring that shows the paddle's reach, green when it is reached
+    const r = REACH[rally.reach], ok = Math.hypot(y - m.p[1], z - m.p[2]) <= r, pts = [];
+    for (let i = 0; i <= 32; i++) pts.push(m.p[0], m.p[1] + r * Math.cos(i * Math.PI / 16), m.p[2] + r * Math.sin(i * Math.PI / 16));
+    if (rally.reach !== "real" || ok) gl.addTube(pts, 0.004, () => [...(ok ? GREEN : ORANGE.slice(0, 3)), 1], 6);
+  }
+}
+
 const dot = (p, r, c, emit = 0.3) => gl.add(gl.geo.ball, p, ONE, [r, r, r], c, emit);
 const ring = (p, r, c) => gl.add(gl.geo.cylinder, [p[0], p[1], model.physics.table.h + 0.004], ONE, [r, r, 0.002], c, 0.4);
 
@@ -369,17 +424,21 @@ function draw(now) {
   }
   if (charge !== null) charging();
   walk(dt);
+  if (head !== null) rally.update(head, dt, mouse && !drag ? ray() : null);
+  if (rally.mode === "auto" && !replay && charge === null && !drag && canThrow() && now > nextBall) throwNow();
   gl.setCamera(...camera());
   mount(replay ? replay.s.mount : state.mount);
   const pose = at(src, t);
   drawModel(pose ? pose.q : model.qpos0);
   if (pose) gl.add(gl.geo.quad, [pose.q[0], pose.q[1], 0.002], ONE, [0.42, 0.42, 1], [0, 0, 0, 0.5], 0, "blob");
 
-  const b = s && ballAt(s, t), R = model.physics.r;
+  let b = s && ballAt(s, t);
+  const R = model.physics.r, mine = replay ? undefined : rally.ball(t, (tb) => shot && ballAt(shot, tb));
+  if (mine !== undefined) b = mine;
   if (b) {
     dot(b, R, ORANGE, 0.5); shadow(b);
-    const tail = [];
-    for (const q of s.pts) if (q[0] <= t && (replay || q[0] > t - 0.35)) tail.push(q[1], q[2], q[3]);
+    const tail = mine !== undefined ? rally.tail(t) : [];
+    if (mine === undefined) for (const q of s.pts) if (q[0] <= t && (replay || q[0] > t - 0.35)) tail.push(q[1], q[2], q[3]);
     gl.addTube(tail, 0.006, () => [1, 0.62, 0.25, 1], 6);
   }
   if (s && $("seen").checked) for (const q of s.seen) if (q[0] <= t && (replay || q[0] > t - 0.7)) gl.add(gl.geo.ball, q.slice(1), ONE, [0.009, 0.009, 0.009], [0.85, 0.9, 1, 1], 0.6);
@@ -387,7 +446,8 @@ function draw(now) {
   const r = replay && replay.s.result;
   if (r && r.plan_p) { dot(r.plan_p, 0.03, [...GREEN, 0.75]); if (t >= r.t_hit) dot(r.face_p, 0.03, [...BLUE, 0.9]); }
 
-  if (!replay && state.ready && !b) {
+  if (rally.on && !replay) myPaddle(t);
+  if (!replay && canThrow() && !b) {
     const a = aim(), c = a.good ? GREEN : RED, pts = [];
     a.pts.forEach((q, i) => { if (i % 4 === 0) pts.push(q[1], q[2], q[3]); });
     gl.addTube(pts, 0.005, () => [...c, 1], 6);
@@ -402,7 +462,8 @@ let hudKey = "";
 function hud() {
   let text;
   if (replay) { const r = replay.s.result; text = ""; $("bar").firstElementChild.style.width = "0"; if (!r) return; }
-  else if (state.ready) { const a = aim(); text = `${P.speed.toFixed(1)} m/s · ${a.text}`; }
+  else if (canThrow()) { const a = aim(); text = `${P.speed.toFixed(1)} m/s · ${a.text}`; }
+  else if (rally.on && rally.strokes) text = `Rally: ${rally.strokes}${rally.best ? ` · best ${rally.best}` : ""}`;
   else text = shot && !shot.result ? "Ball in play" : "Wait for the robot…";
   const w = `${(100 * (P.speed - 2)) / 7}%`, k = text + w;
   if (k !== hudKey) { hudKey = k; $("aimtext").textContent = text; $("bar").firstElementChild.style.width = w; }
@@ -422,10 +483,12 @@ function hud() {
       const f = model.physics, o = model.flight0 ??= { d: f.k_drag, m: f.k_magnus };
       f.table.e = v.table_e[0]; f.table.mu = v.table_mu[0]; f.k_drag = o.d * v.air_drag[0]; f.k_magnus = o.m * v.spin_curve[0]; aimed = null;
     });
+    rally = new Rally({ physics: model.physics, post, over: rallyOver, settings: () => ({ speed: P.speed, top: P.top, side: P.side, high: P.arc === "high" }) });
+    rallyButtons();
     kin = new Kinematics(model);
     for (const g of model.geoms) for (const [name, c] of LOOK) if (g.name.startsWith(name)) g.rgba = c;
     for (const k in model.meshes) meshes[k] = gl.triangles(new Float32Array(b64(model.meshes[k].v)), new Uint16Array(b64(model.meshes[k].f)));
-    window.game = { P, noise, get views() { return views; }, hand, ball, model, camera, aim, get state() { return state; }, get shot() { return shot; }, get last() { return last; }, get head() { return head; }, get frames() { return frames; },
+    window.game = { P, noise, rally, get views() { return views; }, hand, ball, model, camera, aim, get state() { return state; }, get shot() { return shot; }, get last() { return last; }, get head() { return head; }, get frames() { return frames; },
       project: (p) => gl.project(p) };  // (for tests and the console)
     sync();
     connect();

@@ -178,7 +178,7 @@ class Noise:
     def draw(self, seed):
         """New random numbers for the next throw, from this seed, and the world set to them. The same seed with other settings: the same
         luck (each setting has its own random stream)."""
-        self.seed = int(seed)
+        self.seed, self.stroke = int(seed), 0
         env, m, v = self.env, self.env.model, {}
         for k, (val, sd) in self.values.items():
             lo, hi = PARAMS[k][3:5]
@@ -219,7 +219,7 @@ class Noise:
         self.turned = np.array([[math.cos(h), -math.sin(h), 0], [math.sin(h), math.cos(h), 0], [0, 0, 1.0]])
 
     def _rng(self, what):
-        return np.random.default_rng([self.seed, zlib.crc32(what.encode())])
+        return np.random.default_rng([self.seed, zlib.crc32(what.encode())] + ([self.stroke] if self.stroke else []))
 
     def _motor_delay(self, steps):
         env, q = self.env, self.env._target_queue
@@ -232,8 +232,9 @@ class Noise:
             env._target_queue = None
         env.action_delay_steps = steps
 
-    def launch(self, t):
-        """The ball leaves now: the frame-by-frame noise starts from the throw's seed."""
+    def launch(self, t, stroke=0):
+        """The ball leaves now: the frame-by-frame noise starts from the throw's seed (and, in a rally, the stroke's number)."""
+        self.stroke = stroke if stroke > 1 else 0
         self._pictures_until(t)
         self.streams = {}
         self.emu.rng = self._rng("cameras")

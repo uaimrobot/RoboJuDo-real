@@ -154,6 +154,9 @@ class Game:
         self.cmd = queue.Queue(maxsize=8)
         self.clients, self.lock = set(), threading.Lock()
         self.shot = self.last = self.pending = None
+        self.incoming = None  # a ball that leaves a little later: (time, ball, rally); the player's hit in a rally, or a throw after `rest`
+        self.t_free = -math.inf  # the last ball's end
+        self.keep = None  # a rally keeps its random world until then (the player may still hit the ball back)
         self.n, self.lag, self.alive = 0, 0.0, True
         inner = self.env._ball_events  # the env's outcome rules, with the contacts noted on the way
 
@@ -205,7 +208,7 @@ class Game:
                     self.clients.discard(q)
 
     def state(self):
-        return dict(k="state", ready=self.shot is None and self.pending is None, can_repeat=self.last is not None, mount=self.noise.mount)
+        return dict(k="state", ready=self.shot is None and self.pending is None and self.incoming is None, can_repeat=self.last is not None, mount=self.noise.mount)
 
     def noise_state(self):
         return dict(k="noise", values=self.noise.values, preset=self.noise.preset)
@@ -217,6 +220,7 @@ class Game:
         t = float(env.data.time) + 0.2
         self.world._cameras(t, hide_ball=True)  # (pictures of the old pose still on their way: dropped)
         self.noise.flush()
+        self.incoming = self.keep = None
         self.noise.draw(random.getrandbits(32) if seed is None else seed)
         env.shot, env.ball_log = None, []
         env.ball.active[:] = False
@@ -233,19 +237,25 @@ class Game:
     def all_shots(self):
         return self.old_shots + list(self.rt.shots)
 
-    def _launch(self, ball, again):
+    REST = 1.0  # s from a ball's end to the next throw: the robot's tracker lets go of the old ball, the arm comes back
+
+    def _launch(self, ball, again, rally=0):
+        """rally: 0 = a single throw, 1 = the first ball of a rally, n = its n-th stroke, the player's."""
         np, w = self.np, self.world
+        if self.keep is not None and rally < 2:  # a new throw after a rally: a new random world
+            self.noise.draw(random.getrandbits(32))
+        self.keep, w._was_active = None, False
         w.queue.clear()
         w.queue.append(tuple(np.array(x) for x in ball))
         w.cfg_ctrl.n_shots = w.k + 1
         w.next_launch = 0.0
         self.n += 1
-        self.noise.launch(float(self.env.data.time))
+        self.noise.launch(float(self.env.data.time), rally)
         self.shot = dict(id=self.n, ball=ball, again=again, t0=float(self.env.data.time), seed=self.noise.seed, drawn=self.noise.drawn,
                          noise=self.noise.command(), n_shots=len(self.rt.shots), n_busy=self.rt.n_busy,
-                         contacts=[], result=None, t_end=None, n_results=len(self.env.results))
+                         contacts=[], result=None, t_end=None, rally=rally, n_results=len(self.env.results))
         self.last, self.last_seed = ball, self.noise.seed
-        self.send(dict(k="launch", id=self.n, t=self.shot["t0"], again=again, mount=self.noise.mount))
+        self.send(dict(k="launch", id=self.n, t=self.shot["t0"], again=again, rally=rally, mount=self.noise.mount))
 
     def _contacts(self, ev):
         s = self.shot
@@ -253,6 +263,10 @@ class Game:
             return
         for k in ("table_hit", "paddle_hit", "body_hit", "net_hit", "floor_hit"):
             if ev.get(k):
+                if k == "paddle_hit" and s["rally"] and "paddle" not in s["contacts"]:  # on its way back: the page shows it from here
+                    b = self.env.ball
+                    self.send(dict(k="hit", id=s["id"], t=round(float(self.env.data.time), 4), p=b.pos[0].tolist(), v=b.vel[0].tolist(), w=b.spin[0].tolist(),
+                                   k_drag=float(b.k_drag[0]), k_magnus=float(b.k_magnus[0]), e=float(b.table_e[0]), mu=float(b.table_mu[0])))
                 s["contacts"].append((k[:-4] if k != "table_hit" else "near" if ev.get("side", 0) < 0 else "far"))
 
     def commands(self):
@@ -273,23 +287,51 @@ class Game:
                 if self.shot is None:  # else: from the next throw on
                     self.noise.draw(self.noise.seed)
                 self.send(self.noise_state())
-            elif self.shot is not None or self.pending is not None:
+            elif kind == "hit":
+                back = self.shot is None or bool((self.shot["result"] or {}).get("returned"))  # the robot has sent the ball over
+                if back and self.keep_or_shot() and self.pending is None and self.incoming is None:
+                    self.incoming = d
+            elif self.shot is not None or self.pending is not None or self.incoming is not None:
                 pass  # a ball is in play
             elif kind == "throw":
-                self._launch(d, False)
+                self.incoming = (self.t_free + self.REST, *d)  # (long past: now)
             elif kind == "again" and self.last is not None:  # the same ball from the same start: the robot at home, at rest
-                self.reset(self.last_seed if d else None)
-                self.pending = self.last
+                self.reset(self.last_seed if d[0] else None)
+                self.pending = (self.last, d[1])
                 self.send(dict(k="reset"))
             self.send(self.state())
+
+    def keep_or_shot(self):
+        """Is a rally on? (the last ball belonged to one and may still come back)"""
+        return self.keep is not None or (self.shot is not None and self.shot["rally"] > 0)
+
+    def _fly(self, ball, dt):
+        """The ball dt s after the player's hit (the hit's message came that late; no contact is that near)."""
+        import torch
+
+        b, T = self.env.ball, lambda x: torch.tensor([x], dtype=torch.float32)
+        p, v, w = (T(x) for x in ball)
+        while dt > 1e-6:
+            h = min(dt, 0.0025)
+            p, v = b._flight(p, v, w, torch.full((1, 1), h))
+            dt -= h
+        return [p[0].tolist(), v[0].tolist(), ball[2]]
 
     def step(self):
         env, np = self.env, self.np
         self.commands()
         now = float(env.data.time)
         if self.pending is not None and now - self.t_reset > 1.2:
-            ball, self.pending = self.pending, None
-            self._launch(ball, True)
+            (ball, rally), self.pending = self.pending, None
+            self._launch(ball, True, rally)
+        if self.incoming is not None and now >= self.incoming[0] - 1e-9:
+            (t_hit, ball, n), self.incoming = self.incoming, None
+            if self.shot is not None:
+                self._finish(now)
+            self._launch(self._fly(ball, min(now - t_hit, 0.25)) if n > 1 else ball, False, n)
+        elif self.keep is not None and now > self.keep and self.shot is None:  # nobody hit it back
+            self.keep = None
+            self.noise.draw(random.getrandbits(32))
         if not self.noise.frozen(now):
             self.pipe.step()
         self.face.append((float(env.data.time), env.data.xpos[self.noise.face].copy()))
@@ -344,7 +386,7 @@ class Game:
                     t_hit=round(float(rec["t_origin"]) + ts, 4), plan_p=np.round(p["p_face"], 4).tolist(), face_p=np.round(e + np.array(p["p_face"], float), 4).tolist())
 
     def _finish(self, t):
-        s, self.shot = self.shot, None
+        s, self.shot, self.t_free = self.shot, None, t
         self.world.next_launch = math.inf
         recs, C = self.rt.shots[s["n_shots"]:], s["contacts"]
         rec = next((r for r in recs if r.get("played")), recs[-1] if recs else None)
@@ -375,13 +417,16 @@ class Game:
         out.update(drawn=s["drawn"], froze=self.noise.froze, first_plan_s=(rec or {}).get("first_plan_s"), compute_ms=[round(sorted(ms)[len(ms) // 2], 1), round(max(ms), 1)] if ms else None)
         if self.path is None:  # (the warm-up)
             return
-        self.noise.draw(random.getrandbits(32))  # now, so that the robot stands still in the next throw's world when it comes
+        if s["rally"] and oc == "returned":
+            self.keep = t + 3.0
+        else:
+            self.noise.draw(random.getrandbits(32))  # now, so that the robot stands still in the next throw's world when it comes
         self.send(out)
         self.send(self.state())
         late = f"; paddle {out['off_mm']} mm from its plan, {abs(out['late_ms'])} ms {'late' if out['late_ms'] >= 0 else 'early'}" if "off_mm" in out else ""
         print(f"[game] throw {out['id']}: {oc.replace('_', ' ')}{f' ({why})' if why else ''}{late}", flush=True)
         with open(self.path, "a") as fh:
-            fh.write(json.dumps(dict({k: v for k, v in out.items() if k != "k"}, p0=s["ball"][0], v0=s["ball"][1], w0=s["ball"][2], seed=s["seed"], noise=s["noise"],
+            fh.write(json.dumps(dict({k: v for k, v in out.items() if k != "k"}, p0=s["ball"][0], v0=s["ball"][1], w0=s["ball"][2], seed=s["seed"], noise=s["noise"], rally=s["rally"],
                                      date=time.strftime("%Y-%m-%d %H:%M:%S"), settings=self.settings)) + "\n")
 
     def run(self):
@@ -426,6 +471,8 @@ def handler(game):
             path = self.path.split("?")[0]
             if path == "/events":
                 return self.events()
+            if path == "/ping":
+                return self.reply(204)
             if path == "/model.json":
                 return self.reply(200, game.model_bytes, "application/json")
             files = {f.name: f for f in WEB.iterdir() if f.suffix in TYPES}
@@ -470,10 +517,17 @@ def handler(game):
                 kind = self.path[1:]
                 if kind == "throw":
                     d = json.loads(body)
-                    game.cmd.put_nowait((kind, check_throw(d if isinstance(d, dict) else {})))
+                    d = d if isinstance(d, dict) else {}
+                    game.cmd.put_nowait((kind, (check_throw(d), int(d.get("rally") is True))))
+                elif kind == "hit":  # the player's paddle: {p, v, w, t: the simulator's time, n: the rally's stroke number}
+                    d = json.loads(body)
+                    ball, t, n = check_throw(d if isinstance(d, dict) else {}), d.get("t"), d.get("n")
+                    if type(n) is not int or not 2 <= n < 10**6 or isinstance(t, bool) or not isinstance(t, (int, float)) or not abs(t - float(game.env.data.time)) < 1.0:
+                        raise ValueError("t: about now, n: a stroke number")
+                    game.cmd.put_nowait((kind, (float(t), ball, n)))
                 elif kind == "again":  # {"luck": true}: with the same random numbers too
                     d = json.loads(body) if body else {}
-                    game.cmd.put_nowait((kind, isinstance(d, dict) and d.get("luck") is True))
+                    game.cmd.put_nowait((kind, (isinstance(d, dict) and d.get("luck") is True, int(isinstance(d, dict) and d.get("rally") is True))))
                 elif kind == "reset":
                     game.cmd.put_nowait((kind, None))
                 elif kind == "noise":

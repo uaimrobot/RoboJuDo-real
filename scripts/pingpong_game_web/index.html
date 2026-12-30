@@ -80,6 +80,8 @@ label { margin-top: 5px; }
   <label>Backspin / topspin <output id="o-top"></output><input type="range" id="top" min="-20" max="20" step="1"></label>
   <label>Curve left / right <output id="o-side"></output><input type="range" id="side" min="-20" max="20" step="1"></label>
   <label>Path</label><div class="seg" id="arc"><button data-v="low" aria-pressed="true">Direct</button><button data-v="high" aria-pressed="false">Lob</button></div>
+  <label>Rally: who hits the ball back?</label><div class="seg" id="rally"><button data-v="off">Nobody</button><button data-v="me">Me</button><button data-v="auto">Auto</button></div>
+  <div id="reachrow" hidden><label>My paddle's reach</label><div class="seg" id="reach"><button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="real">Real size</button></div></div>
   <label>Real-life noise</label><div class="seg"><button id="noisebtn" disabled title="Needs the newest game: end it (Ctrl-C) and start it again" aria-expanded="false" aria-controls="noise">Standard…</button></div>
   <label>Reset</label><div class="seg"><button id="ballhome">Ball</button><button id="reset">Robot</button></div>
   <div id="keys" class="dim">

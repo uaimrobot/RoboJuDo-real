@@ -74,6 +74,12 @@ swings, whose cause is unknown. Check (2026-12-30, model_31000, 92 of the robot'
 real throws, one run each): returned off 86 %, standard 82 %, real 26 %, hard 15 %; with `real` the paddle is 114 mm off and 26 ms late (median; the robot on
 12-29: about 23 % returned, 135-140 mm, 30 ms). Each saved throw
 has its seed, its numbers and the `--noise` words that repeat the settings.
+**Rally** (the page's switch "Rally: who hits the ball back?", `pingpong_game_web/rally.js`): *Me* gives you a paddle, *Auto* hits every ball
+back by itself, *Nobody* is one throw at a time. You throw the first ball; then hold the paddle (the mouse) in the ring where the ball will come:
+the hit happens by itself when the ball is there. Moving sideways as it hits steers, moving up hits faster; speed, spin and path are the sliders'.
+Reach: easy 25 cm, normal 16 cm, real size 9.5 cm. The robot plays each of your hits as a new ball from where your paddle met it, so your paddle is
+not simulated physics: any hit that reaches the ball is a good one. The random numbers of a throw stay for its whole rally. A throw waits until 1 s
+after the last ball's end (the robot's tracker and arm must be free).
 Every throw is saved in `logs/pingpong-game/`, `--log` writes the usual shot record to `logs/pingpong-sim/`. Needs the humanoid-pingpong
 and pingpong-version-1 folders side by side (it puts them together itself; no `PINGPONG_ROOT` needed).
 
