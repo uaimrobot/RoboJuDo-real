@@ -21,6 +21,8 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pingpong_game_command as command
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 WEB = HERE / "pingpong_game_web"
@@ -33,7 +35,9 @@ def use_game_root():
     pp = REPO.parent.parent / "playground" / "humanoid_pingpong"
     sim, given = pp / "pingpong-version-1", os.environ.get("PINGPONG_ROOT")
     robot = Path(given).expanduser().resolve() if given else pp / "humanoid-pingpong"
+    command.given_root, command.roots = given, [robot, sim]
     if (robot / "pingpong" / "sim2sim").is_dir():
+        command.roots = [robot]
         return robot
     for r in (sim, robot):
         if not (r / "pingpong" / "__init__.py").exists():
@@ -133,11 +137,12 @@ def check_throw(d):
 class Game:
     """The simulation, stepped by one thread (run()); the web threads only put commands in and take messages out."""
 
-    def __init__(self, pipe, cfg, args, max_tilt_deg=40.0, start_offset=(0.0, 0.0, 0.0), noise=()):
+    def __init__(self, pipe, cfg, args, max_tilt_deg=40.0, start_offset=(0.0, 0.0, 0.0), noise=(), parser=None):
         import numpy as np
         from pingpong_noise import Noise
 
-        self.np, self.pipe = np, pipe
+        self.np, self.pipe, self.parser = np, pipe, parser
+        self.boot = f"{time.time():.3f}"  # this start of the program: an open page loads itself again after another one
         self.env, self.rt = pipe.env, pipe._inner_policy().rt
         self.world = next(c.inst for c in pipe.ctrl_manager.controllers.values() if c.inst.__class__.__name__ == "PingPongSimWorldCtrl")
         self.world.k = 1  # with n_shots = 1: the world serves nothing by itself; a throw makes room for one ball (_launch)
@@ -148,7 +153,7 @@ class Game:
         self.dt = 1.0 / cfg.policy.freq
         self.model = model_json(self.env.model)
         self.noise = Noise(pipe, self.world, noise)
-        self.model.update(settings=self.settings, physics=self._physics(), noise=self.noise.describe())
+        self.model.update(settings=self.settings, physics=self._physics(), noise=self.noise.describe(), command=parser is not None)
         self.model_bytes = json.dumps(self.model, separators=(",", ":")).encode()
         self.face = deque(maxlen=250)  # (t, the paddle face's true centre)
         self.cmd = queue.Queue(maxsize=8)
@@ -208,10 +213,10 @@ class Game:
                     self.clients.discard(q)
 
     def state(self):
-        return dict(k="state", ready=self.shot is None and self.pending is None and self.incoming is None, can_repeat=self.last is not None, mount=self.noise.mount)
+        return dict(k="state", boot=self.boot, ready=self.shot is None and self.pending is None and self.incoming is None, can_repeat=self.last is not None, mount=self.noise.mount)
 
     def noise_state(self):
-        return dict(k="noise", values=self.noise.values, preset=self.noise.preset)
+        return dict(k="noise", values=self.noise.values, preset=self.noise.preset, words=self.noise.command().split())
 
     # ---- the simulation thread
     def reset(self, seed=None):
@@ -473,6 +478,8 @@ def handler(game):
                 return self.events()
             if path == "/ping":
                 return self.reply(204)
+            if path == "/options":
+                return self.reply(200, json.dumps(command.options(game.env.joint_names)).encode(), "application/json")
             if path == "/model.json":
                 return self.reply(200, game.model_bytes, "application/json")
             files = {f.name: f for f in WEB.iterdir() if f.suffix in TYPES}
@@ -528,6 +535,14 @@ def handler(game):
                 elif kind == "again":  # {"luck": true}: with the same random numbers too
                     d = json.loads(body) if body else {}
                     game.cmd.put_nowait((kind, (isinstance(d, dict) and d.get("luck") is True, int(isinstance(d, dict) and d.get("rally") is True))))
+                elif kind == "run":  # {"cmd": the command's text}: ends this game and starts that one
+                    d = json.loads(body)
+                    if not isinstance(d, dict) or not isinstance(d.get("cmd"), str):
+                        raise ValueError("cmd: the command's text")
+                    command.next_args = command.check_command(d["cmd"], game.parser, game.env.joint_names, *game.address)
+                    self.reply(204)
+                    game.alive = False
+                    return None
                 elif kind == "reset":
                     game.cmd.put_nowait((kind, None))
                 elif kind == "noise":
@@ -549,11 +564,13 @@ def handler(game):
 
 def play(game, host, port):
     """Until Ctrl-C: the page and the simulation."""
+    game.address = (host, port)
     srv = ThreadingHTTPServer((host, port), handler(game))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(f"\n=== the game: open http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port} in a browser (Ctrl-C ends it)\n"
           f"    throws are saved in {game.path}\n", flush=True)
+    command.opened = True
     try:
         game.run()
     finally:

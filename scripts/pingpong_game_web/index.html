@@ -25,7 +25,14 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; c
 .set.on b, .set.on output { color: var(--accent); } .set small { grid-column: 1 / 3; color: var(--dim); font-size: 11.5px; line-height: 1.35; margin-top: 2px; }
 #noise header { display: flex; justify-content: space-between; align-items: center; } #noise h2 { margin: 0; font-size: 17px; }
 #drew { margin: 6px 0; font-size: 12px; } #drew summary { cursor: pointer; color: var(--dim); } #drew table { width: 100%; }
-@media (max-width: 1000px) { #noise { right: 12px; } }
+#command { top: 12px; right: 274px; width: min(620px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow-y: auto; scrollbar-width: thin; z-index: 3; }
+#command header { display: flex; justify-content: space-between; align-items: center; } #command h2 { margin: 0; font-size: 17px; }
+select, textarea, input[type=number] { font: inherit; color: var(--ink); background: #2a3038; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+select { width: 100%; margin-top: 4px; } select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+textarea { width: 100%; height: 168px; margin-top: 4px; resize: vertical; font: 12.5px/1.5 ui-monospace, monospace; }
+.joint { display: grid; grid-template-columns: 1fr 78px 16px auto; gap: 8px; align-items: center; margin-top: 4px; } .joint select { margin: 0; } .joint input { width: 78px; }
+#cmdsay { margin: 8px 0 0; min-height: 1.4em; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1000px) { #noise, #command { right: 12px; } }
 #aim { left: 50%; bottom: 14px; transform: translateX(-50%); text-align: center; pointer-events: none; padding: 8px 16px; min-width: 330px; }
 #replaybar { left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; width: min(560px, 90%); }
 #replaybar input { flex: 1; }
@@ -83,6 +90,7 @@ label { margin-top: 5px; }
   <label>Rally: who hits the ball back?</label><div class="seg" id="rally"><button data-v="off">Nobody</button><button data-v="me">Me</button><button data-v="auto">Auto</button></div>
   <div id="reachrow" hidden><label>My paddle's reach</label><div class="seg" id="reach"><button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="real">Real size</button></div></div>
   <label>Real-life noise</label><div class="seg"><button id="noisebtn" disabled title="Needs the newest game: end it (Ctrl-C) and start it again" aria-expanded="false" aria-controls="noise">Standard…</button></div>
+  <label>Policy and command</label><div class="seg"><button id="cmdbtn" disabled title="Needs the newest game: end it (Ctrl-C) and start it again" aria-expanded="false" aria-controls="command">Change…</button></div>
   <label>Reset</label><div class="seg"><button id="ballhome">Ball</button><button id="reset">Robot</button></div>
   <div id="keys" class="dim">
     <p><b>Table</b>: click to throw, hold to charge<br><b>Ball</b>: drag to move its start</p>
@@ -107,6 +115,18 @@ label { margin-top: 5px; }
   <label class="check"><input type="checkbox" id="luck"> "Same ball" with the same luck</label>
   <div class="row"><button id="mine">Save as mine</button></div>
   <div id="sets"></div>
+</section>
+
+<section id="command" class="panel" aria-label="Policy and command" hidden>
+  <header><h2>Policy and command</h2><button id="cmdclose">Close</button></header>
+  <label>Checkpoint <select id="ck"></select></label>
+  <label>Aim correction <select id="aimc"></select></label>
+  <label>Late aim correction <select id="aiml"></select></label>
+  <label>Joint correction</label><div id="joints"></div>
+  <div class="row" style="margin-top:6px"><button id="addjoint">Add a joint</button></div>
+  <label>Command <textarea id="cmd" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></label>
+  <p id="cmdsay" class="dim" role="status"></p>
+  <div class="row"><button id="cmdrun">Run this command</button><button id="cmdundo">Back to the running one</button></div>
 </section>
 
 <section id="aim" class="panel"><span id="aimtext"></span><div id="bar"><i></i></div></section>

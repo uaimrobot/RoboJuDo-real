@@ -4,6 +4,7 @@ import { Kinematics } from "./fk.js";
 import { Ball } from "./ball.js";
 import { NoisePanel } from "./noise.js";
 import { Rally, REACH } from "./rally.js";
+import { CommandPanel } from "./command.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("c"), ONE = [1, 0, 0, 0];
@@ -25,7 +26,7 @@ const SPOTS = { start: () => home(), left: () => from([3.1, -2.1, 1.7], [0.5, 0,
   net: () => from([1.82, -1.9, 1.5], [0.4, 0, 0.95], 0.85), close: () => from([1.5, -0.9, 1.45], ROBOT, 0.85), low: () => from([3.7, -0.5, 1.0], [0.3, 0, 1], 0.85),
   above: () => from([1.75, 0, 4.6], [1.6, 0, 0.76], 0.85), mine: () => { const m = JSON.parse(localStorage.getItem("my_spot")); return m && { ...m, fov: 0.85 }; } };
 let follow = false;  // the eyes stay on the robot; a drag then circles it
-let model, kin, gl, ball, noise, rally, meshes = {};
+let model, kin, gl, ball, noise, rally, command, meshes = {};
 let state = { ready: false, can_repeat: false };
 let frames = [], head = null;  // the last seconds of simulator frames; the moment shown (a little behind the newest: smooth)
 let shot = null;  // the ball on show: {id, t0, pts: [[t, x, y, z]], end, result, rec: frames of the throw}
@@ -38,8 +39,29 @@ const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer;
 function connect() {
   const es = new EventSource("events");
   es.onmessage = (e) => on(JSON.parse(e.data));
-  es.onopen = () => { if (!shot && !last) say("Your throw", "The robot is ready. Point at its side of the table and click.", ""); };
-  es.onerror = () => { state.ready = false; buttons(); say("No connection", "The simulator does not answer. Is run_pingpong.py still running? Trying again…", "bad"); };
+  es.onopen = () => { if (!shot && !last && !command?.failed) say("Your throw", "The robot is ready. Point at its side of the table and click.", ""); };
+  es.onerror = () => {
+    state.ready = false; buttons();
+    if (es.readyState === 2) setTimeout(connect, 1500);  // (a port forwarder's answer in the simulator's place ends the stream)
+    if (command?.starting) return;
+    say("No connection", "The simulator does not answer. Is run_pingpong.py still running? Trying again…", "bad");
+  };
+}
+
+let boot = null;
+const KEEP = "game_keep";  // over a new start of the simulator: your settings of the ball and the rally
+function newStart() {
+  sessionStorage.setItem(KEEP, JSON.stringify({ P, rally: rally.mode, reach: rally.reach, views }));
+  location.reload();
+}
+function comeBack() {
+  const k = JSON.parse(sessionStorage.getItem(KEEP) || "null");
+  sessionStorage.removeItem(KEEP);
+  if (!k) return;
+  rally.reach = k.reach;
+  if (k.rally !== "off") setRally(k.rally);
+  Object.assign(P, k.P); views = k.views;
+  command?.back();
 }
 
 function on(m) {
@@ -49,8 +71,10 @@ function on(m) {
     frames.push(m);
     if (frames.length > 200) frames.shift();
     if (shot) { if (!shot.done) shot.rec.push(m); if (m.b && !shot.end) shot.pts.push(...m.b); if (m.s) shot.seen.push(...m.s); }
-  } else if (m.k === "state") { state = m; mount(m.mount); buttons(); }
-  else if (m.k === "noise") noise?.on(m);
+  } else if (m.k === "state") {
+    if (m.boot && boot && m.boot !== boot) return newStart();  // another start of the simulator: perhaps another robot policy
+    boot = m.boot; state = m; mount(m.mount); buttons(); }
+  else if (m.k === "noise") { noise?.on(m); command?.noise(m); }
   else if (m.k === "launch") {
     shot = { id: m.id, t0: m.t, pts: [], seen: [], mount: m.mount, hits: [], end: null, result: null, rec: frames.slice(-10), done: false };
     if (m.rally > 1) rally.launched(shot);
@@ -270,7 +294,7 @@ $("play").onclick = () => { if (replay.t >= replay.t1) replay.t = replay.t0; rep
 $("rate").onclick = () => { replay.rate = replay.rate === 1 ? 0.25 : 1; replayBar(); };
 $("seek").oninput = (e) => { replay.t = replay.t0 + (+e.target.value) * (replay.t1 - replay.t0); replay.on = false; replayBar(); };
 addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("textarea, select, input[type=number]")) return;
   const k = e.key.toLowerCase(), f = { r: () => { if (!e.repeat) again(); }, p: () => (replay ? $("close").onclick() : startReplay()), 1: () => { P.view = "me"; sync(); }, 2: () => { P.view = "side"; sync(); },
     3: () => { P.view = "robot"; sync(); }, escape: () => { charge = null; if (replay) $("close").onclick(); } }[k];
   if (!model) return;
@@ -485,11 +509,13 @@ function hud() {
     });
     rally = new Rally({ physics: model.physics, post, over: rallyOver, settings: () => ({ speed: P.speed, top: P.top, side: P.side, high: P.arc === "high" }) });
     rallyButtons();
+    if (model.command) command = new CommandPanel(say);
     kin = new Kinematics(model);
     for (const g of model.geoms) for (const [name, c] of LOOK) if (g.name.startsWith(name)) g.rgba = c;
     for (const k in model.meshes) meshes[k] = gl.triangles(new Float32Array(b64(model.meshes[k].v)), new Uint16Array(b64(model.meshes[k].f)));
-    window.game = { P, noise, rally, get views() { return views; }, hand, ball, model, camera, aim, get state() { return state; }, get shot() { return shot; }, get last() { return last; }, get head() { return head; }, get frames() { return frames; },
+    window.game = { P, noise, rally, command, get views() { return views; }, hand, ball, model, camera, aim, get state() { return state; }, get shot() { return shot; }, get last() { return last; }, get head() { return head; }, get frames() { return frames; },
       project: (p) => gl.project(p) };  // (for tests and the console)
+    comeBack();
     sync();
     connect();
     requestAnimationFrame(draw);

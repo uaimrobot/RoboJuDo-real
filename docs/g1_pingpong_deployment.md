@@ -80,6 +80,11 @@ the hit happens by itself when the ball is there. Moving sideways as it hits ste
 Reach: easy 25 cm, normal 16 cm, real size 9.5 cm. The robot plays each of your hits as a new ball from where your paddle met it, so your paddle is
 not simulated physics: any hit that reaches the ball is a good one. The random numbers of a throw stay for its whole rally. A throw waits until 1 s
 after the last ball's end (the robot's tracker and arm must be free).
+**Policy and command** (the page's button "Change...", `scripts/pingpong_game_command.py`): the running command as text to edit, with lists
+for `--checkpoint` (every `assets/motions/g1/*pingpong*/**/*.pt`), `--aim-correction` and `--aim-late` (`data/aim_calib/aim_*.json` of the
+pingpong packages) and `--joint-correction`; the folders are read again every 3 s while it is open. Another checkpoint brings its own aim
+files (matched by the number in the name) or none; the noise settings are part of the command. "Run this command" ends the simulation and starts it again in the same terminal and
+on the same port (about 10 s); if it cannot start, the command before it comes back and the page says why. Only `-c g1_pingpong_game` runs from the page, never the robot.
 Every throw is saved in `logs/pingpong-game/`, `--log` writes the usual shot record to `logs/pingpong-sim/`. Needs the humanoid-pingpong
 and pingpong-version-1 folders side by side (it puts them together itself; no `PINGPONG_ROOT` needed).
 

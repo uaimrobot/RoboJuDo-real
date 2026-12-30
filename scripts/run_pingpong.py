@@ -502,7 +502,7 @@ def give_log(perc, path):
         logger.warning(f"the log could not be given to the Motive PC ({e!r}): it is only here, {path}")
 
 
-def main():
+def parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-c", "--config", default="g1_pingpong")
     ap.add_argument("--dry-run", action="store_true", help="compute observations and actions every step, apply no torque")
@@ -623,6 +623,11 @@ def main():
     ap.add_argument("--checkpoint", type=str, default=None)
     ap.add_argument("--actor-path", type=str, default=None)
     ap.add_argument("--start-offset", type=float, nargs=3, default=[0.0, 0.0, 0.0], metavar=("FWD", "LEFT", "YAW_DEG"), help="sim: start off home")
+    return ap
+
+
+def main():
+    ap = parser()
     a = ap.parse_args()
     term = TerminalCopy().install() if a.log is not None else None  # first: the lines from here on go into --log's `terminal`
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -631,17 +636,12 @@ def main():
     game = None
     is_game = a.config == "g1_pingpong_game"
     if is_game:
-        for k in ("balls", "env_idx", "n_shots", "random", "script_plans", "manual", "raw_to", "dry_run"):
-            if getattr(a, k) not in (None, False):
-                ap.error(f"--{k.replace('_', '-')} does not go with g1_pingpong_game: you throw the balls")
-        from pingpong_noise import parse
+        from pingpong_game_command import check_args
 
         try:
-            parse(a.noise)
+            check_args(a)
         except ValueError as e:
-            ap.error(f"--noise: {e}")
-        if a.log and a.log.endswith(".npz"):
-            ap.error("--log: g1_pingpong_game writes a .json only")
+            ap.error(str(e))
         a.window = False  # (the browser is the window)
         if a.joint_correction and not a.joint_reading_error:
             a.joint_reading_error = list(a.joint_correction)
@@ -853,7 +853,7 @@ def main():
     if is_game:
         from pingpong_game import Game, play
 
-        game = Game(pipeline, cfg, sys.argv[1:], a.max_tilt_deg, a.start_offset, a.noise or ())
+        game = Game(pipeline, cfg, sys.argv[1:], a.max_tilt_deg, a.start_offset, a.noise or (), parser)
         try:
             play(game, a.game_host, a.game_port)
         except KeyboardInterrupt:
@@ -1078,4 +1078,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if "pingpong_game" in sys.modules:  # the game: its page can ask for another command
+        from pingpong_game_command import supervise
+
+        sys.exit(supervise(main))
     sys.exit(main())
