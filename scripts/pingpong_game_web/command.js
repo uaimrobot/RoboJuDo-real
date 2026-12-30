@@ -2,6 +2,7 @@
 // to change the same words; the simulator reads the folders (GET options), checks the command and starts itself again with it (POST run).
 const $ = (id) => document.getElementById(id);
 const HEAD = "python scripts/run_pingpong.py", FIRST_JOINT = ["right_shoulder_roll_joint", "-7"];
+const DEFAULT = [["-c", "g1_pingpong_game"], ["--pose-body", "torso"], ["--log"]];  // "The game's default": the whole command, nothing else in it
 
 export function split(text) {  // a command line's words, as a shell cuts them (quotes, \, a line's end after \)
   const out = [], s = text.replace(/\\\r?\n/g, " ");
@@ -39,7 +40,10 @@ export class CommandPanel {
     $("cmdbtn").onclick = () => this.open(!this.isOpen);
     $("noisebtn").addEventListener("click", () => this.open(false));
     $("cmdclose").onclick = () => this.open(false);
-    $("ck").onchange = () => { this.set("--checkpoint", $("ck").value); this.matchAims(); this.changed(); };
+    $("ck").onchange = () => {
+      if ($("ck").value) { this.set("--checkpoint", $("ck").value); this.matchAims(); } else this.g = DEFAULT.map((x) => [...x]);
+      this.changed();
+    };
     $("aimc").onchange = () => { this.wish.aim = !!$("aimc").value; this.set("--aim-correction", $("aimc").value); this.follow($("aimc").value); this.changed(); };
     $("aiml").onchange = () => { this.wish.late = !!$("aiml").value; this.set("--aim-late", $("aiml").value); this.changed(); };
     $("addjoint").onclick = () => { this.setJoints([...this.joints(), this.joints().some(([j]) => j === FIRST_JOINT[0]) ? [this.o.joints[0], "0"] : FIRST_JOINT]); };
